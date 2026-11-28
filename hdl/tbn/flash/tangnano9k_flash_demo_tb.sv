@@ -10,17 +10,16 @@
 
 module tangnano9k_flash_demo_tb #(
 `ifdef DEBUG
-    parameter  int unsigned TEST_SIZE = 16,
-    parameter longint       BAUDRATE = 27_000_000/13
+    parameter  int unsigned TEST_SIZE = 304*64*4,
+    localparam int unsigned DEBOUNCE_LENGTH = 27,
+    parameter  longint      BAUDRATE = 3_000_000
 `else
+    // test the entire FLASH608K
     parameter  int unsigned TEST_SIZE = 304*64*4,
     // debounce counter length (frequency * time)
-//    localparam int unsigned DEBOUNCE_LENGTH = 270000,  // 27MHz * 10ms
-    localparam int unsigned DEBOUNCE_LENGTH = 27,  // debug option
+    localparam int unsigned DEBOUNCE_LENGTH = 270000,  // 27MHz * 10ms
     // UART baudrate
-//  parameter  longint      BAUDRATE = 115_200
-//  parameter  longint      BAUDRATE = 230_400
-    parameter  longint      BAUDRATE = 3_000_000
+    parameter  longint      BAUDRATE = 115_200
 `endif
 );
 
@@ -86,7 +85,10 @@ module tangnano9k_flash_demo_tb #(
 `else
         $dumpfile("tangnano9k_flash_demo_tb.fst");
         $dumpvars(0, tangnano9k_flash_demo_tb);
+`ifdef NETLIST
+`else
         for (int i=0; i<4; i++) $dumpvars(0, demo.sram_mem[i]);
+`endif
 `endif
     end
 
@@ -104,17 +106,29 @@ module tangnano9k_flash_demo_tb #(
                     data[b] = status[8-1:0];
                 end
                 // writing the data word into Flash
+`ifdef NETLIST
+`else
                 demo.flash_ctrl.flash.MEM_DATA[x[9:0]][y[5:0]] = data;
+`endif
             end
         end
         $fclose(flash_file);
     end
 
+`ifdef NETLIST
+    initial begin
+        $sdf_annotate("../../fpga/gowin_ide/flash/impl/pnr/tangnano9k_flash_demo.sdf", demo);
+    end
+
+    // test RTL instance
+    tangnano9k_flash_demo #(
+`else
     // test RTL instance
     tangnano9k_flash_demo #(
         .TEST_SIZE       (TEST_SIZE),
         .BAUDRATE        (BAUDRATE),
         .DEBOUNCE_LENGTH (DEBOUNCE_LENGTH)
+`endif
     ) demo (
         .XTAL_IN (XTAL_IN),
         .S       (S      ),
