@@ -8,7 +8,7 @@ qrun -suppress 14408 -suppress 16154 -voptargs=+acc \
 ../../fpga/gowin_ide/flash/impl/pnr/tangnano9k_flash_demo.vo \
 ../../TCB/hdl/tbn/dev/uart/uart_model.sv \
 ../../hdl/tbn/flash/tangnano9k_flash_demo_tb.sv \
--do "run 100ms"
+-do "run 15ms"
 
 #-gui \
 #-do cmd.do
