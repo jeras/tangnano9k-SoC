@@ -6,44 +6,10 @@
 GROUP flash_adr_ctl = {"*embedded_flash_controller_xadr[*]" "*embedded_flash_controller_yadr[*]" "*embedded_flash_controller_enable" "*embedded_flash_controller_toggle_posedge" "*embedded_flash_controller_toggle_negedge" "*embedded_flash_controller_delay_lut"};
 GRP_LOC flash_adr_ctl R[2:3]C[2:3];
 
-# flash read data DOUT[12:0] signals are placed into the (0, 0) corner
-GROUP flash_rdt_12_0 = {
-    "*embedded_flash_controller_dout[0]"
-    "*embedded_flash_controller_dout[1]"
-    "*embedded_flash_controller_dout[2]"
-    "*embedded_flash_controller_dout[3]"
-    "*embedded_flash_controller_dout[4]"
-    "*embedded_flash_controller_dout[5]"
-    "*embedded_flash_controller_dout[6]"
-    "*embedded_flash_controller_dout[7]"
-    "*embedded_flash_controller_dout[8]"
-    "*embedded_flash_controller_dout[9]"
-    "*embedded_flash_controller_dout[10]"
-    "*embedded_flash_controller_dout[11]"
-    "*embedded_flash_controller_dout[12]"
-};
-GRP_LOC flash_rdt_13_0 R[2:4]C[2:4];
+# flash read data DOUT[12:0] (low segment) signals are placed into the (0, 0) corner
+GROUP flash_rdt_12_0 = {"*embedded_flash_controller_dout_l[*]"};
+GRP_LOC flash_rdt_12_0 R[2:4]C[2:4];
 
-# flash read data DOUT[31:13] signals are placed into the (9, 46) corner
-GROUP flash_rdt_31_13 = {
-    "*embedded_flash_controller_dout[13]"
-    "*embedded_flash_controller_dout[14]"
-    "*embedded_flash_controller_dout[15]"
-    "*embedded_flash_controller_dout[16]"
-    "*embedded_flash_controller_dout[17]"
-    "*embedded_flash_controller_dout[18]"
-    "*embedded_flash_controller_dout[19]"
-    "*embedded_flash_controller_dout[20]"
-    "*embedded_flash_controller_dout[21]"
-    "*embedded_flash_controller_dout[22]"
-    "*embedded_flash_controller_dout[23]"
-    "*embedded_flash_controller_dout[24]"
-    "*embedded_flash_controller_dout[25]"
-    "*embedded_flash_controller_dout[26]"
-    "*embedded_flash_controller_dout[37]"
-    "*embedded_flash_controller_dout[28]"
-    "*embedded_flash_controller_dout[29]"
-    "*embedded_flash_controller_dout[30]"
-    "*embedded_flash_controller_dout[31]"
-};
+# flash read data DOUT[31:13] (high segment) signals are placed into the (9, 46) corner
+GROUP flash_rdt_31_13 = {"*embedded_flash_controller_dout_h[*]"};
 GRP_LOC flash_rdt_31_13 R[8:9]C[45:46];
