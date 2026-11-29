@@ -39,12 +39,8 @@ module tangnano9k_flash_demo_tb #(
     initial begin
         S = 2'b11;
 
-        // short "reset" button press
-        repeat(3*DEBOUNCE_LENGTH)  @(posedge XTAL_IN);
-        S[1] <= 1'b0;
-        repeat(3*DEBOUNCE_LENGTH)  @(posedge XTAL_IN);
-        S[1] <= 1'b1;
-        repeat(3*DEBOUNCE_LENGTH)  @(posedge XTAL_IN);
+        // enough delay for power on reset (10ms) to pass
+        #12ms;
 
         // UART dump enable
         uart.start("", "uart_rx.txt");
