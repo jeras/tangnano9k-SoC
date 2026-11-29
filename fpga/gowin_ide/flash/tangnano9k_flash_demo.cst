@@ -1,6 +1,49 @@
 // Part Number: GW1NR-LV9QN88PC6/I5
 // Board: Tang Nano 9k
 
+GROUP flash_adr = {"*embedded_flash_controller_xadr[*]" "*embedded_flash_controller_yadr[*]" "*embedded_flash_controller_enable" "*embedded_flash_controller_toggle_posedge" "*embedded_flash_controller_toggle_negedge" "*embedded_flash_controller_delay_lut"};
+GRP_LOC flash_adr R[2:3]C[2:3];
+
+GROUP flash_rdt_0_13 = {
+    "*embedded_flash_controller_dout[0]"
+    "*embedded_flash_controller_dout[1]"
+    "*embedded_flash_controller_dout[2]"
+    "*embedded_flash_controller_dout[3]"
+    "*embedded_flash_controller_dout[4]"
+    "*embedded_flash_controller_dout[5]"
+    "*embedded_flash_controller_dout[6]"
+    "*embedded_flash_controller_dout[7]"
+    "*embedded_flash_controller_dout[8]"
+    "*embedded_flash_controller_dout[9]"
+    "*embedded_flash_controller_dout[10]"
+    "*embedded_flash_controller_dout[11]"
+    "*embedded_flash_controller_dout[12]"
+    "*embedded_flash_controller_dout[13]"
+};
+GRP_LOC flash_ctl_0_0 R[2:4]C[2:4];
+
+GROUP flash_rdt_9_46 = {
+    "*embedded_flash_controller_dout[14]"
+    "*embedded_flash_controller_dout[15]"
+    "*embedded_flash_controller_dout[16]"
+    "*embedded_flash_controller_dout[17]"
+    "*embedded_flash_controller_dout[18]"
+    "*embedded_flash_controller_dout[19]"
+    "*embedded_flash_controller_dout[20]"
+    "*embedded_flash_controller_dout[21]"
+    "*embedded_flash_controller_dout[22]"
+    "*embedded_flash_controller_dout[23]"
+    "*embedded_flash_controller_dout[24]"
+    "*embedded_flash_controller_dout[25]"
+    "*embedded_flash_controller_dout[26]"
+    "*embedded_flash_controller_dout[37]"
+    "*embedded_flash_controller_dout[28]"
+    "*embedded_flash_controller_dout[29]"
+    "*embedded_flash_controller_dout[30]"
+    "*embedded_flash_controller_dout[31]"
+};
+GRP_LOC flash_rdt_9_46 R[8:9]C[45:46];
+
 ////////////////////////////////////////////////////////////////////////////////
 // single purpose IO (can be defined for all projects)
 ////////////////////////////////////////////////////////////////////////////////
