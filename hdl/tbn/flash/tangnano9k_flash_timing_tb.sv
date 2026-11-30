@@ -9,7 +9,7 @@
 `timescale 1ns/1ps
 
 module tangnano9k_flash_timing_tb #(
-    parameter int unsigned FREQUENCY = 27_000_000
+    parameter longint FREQUENCY = 27_000_000
 );
 
     logic       XTAL_IN;
@@ -78,9 +78,7 @@ module tangnano9k_flash_timing_tb #(
     ) demo (
         .XTAL_IN (XTAL_IN),
         .S       (S      ),
-        .LED     (LED    ),
-        .FPGA_RX (FPGA_RX),
-        .FPGA_TX (FPGA_TX)
+        .LED     (LED    )
     );
 
 endmodule: tangnano9k_flash_timing_tb

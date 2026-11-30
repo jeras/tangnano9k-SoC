@@ -8,7 +8,7 @@
 
 module tangnano9k_flash_timing #(
     // oscillator frequency
-    localparam longint FREQUENCY = 27_000_000  // 27MHz
+    parameter  longint FREQUENCY = 27_000_000  // 27MHz
 )(
     input  logic       XTAL_IN,
     input  logic [2:1] S,
