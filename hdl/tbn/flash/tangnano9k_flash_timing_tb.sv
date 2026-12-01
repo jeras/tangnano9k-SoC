@@ -48,25 +48,25 @@ module tangnano9k_flash_timing_tb #(
 `endif
     end
 
-    // Flash array initialization
-    initial begin
-        int flash_file;
-        int status;  // status[8-1:0] contains a character from the file
-        bit [4-1:0][8-1:0] data;
-        flash_file = $fopen("incrementing_lines.txt", "rb");
-        for (int unsigned x=0; x<304; x++) begin
-            for (int unsigned y=0; y<64; y++) begin
-                // filling a word from the file (little endian)
-                for (int unsigned b=0; b<4; b++) begin
-                    status = $fgetc(flash_file);
-                    data[b] = status[8-1:0];
-                end
-                // writing the data word into Flash
-                demo.flash_ctrl.flash.MEM_DATA[x[9:0]][y[5:0]] = data;
-            end
-        end
-        $fclose(flash_file);
-    end
+//    // Flash array initialization
+//    initial begin
+//        int flash_file;
+//        int status;  // status[8-1:0] contains a character from the file
+//        bit [4-1:0][8-1:0] data;
+//        flash_file = $fopen("incrementing_lines.txt", "rb");
+//        for (int unsigned x=0; x<304; x++) begin
+//            for (int unsigned y=0; y<64; y++) begin
+//                // filling a word from the file (little endian)
+//                for (int unsigned b=0; b<4; b++) begin
+//                    status = $fgetc(flash_file);
+//                    data[b] = status[8-1:0];
+//                end
+//                // writing the data word into Flash
+//                demo.flash_ctrl.flash.MEM_DATA[x[9:0]][y[5:0]] = data;
+//            end
+//        end
+//        $fclose(flash_file);
+//    end
 
     initial begin
         $sdf_annotate("../../fpga/gowin_ide/flash/impl/pnr/tangnano9k_flash_timing.sdf", demo);
@@ -74,7 +74,7 @@ module tangnano9k_flash_timing_tb #(
 
     // test RTL instance
     tangnano9k_flash_timing #(
-        .FREQUENCY (FREQUENCY)
+//        .FREQUENCY (FREQUENCY)
     ) demo (
         .XTAL_IN (XTAL_IN),
         .S       (S      ),
