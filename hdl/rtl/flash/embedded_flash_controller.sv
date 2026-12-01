@@ -65,9 +65,10 @@ module embedded_flash_controller #(
     );
 
 ///////////////////////////////////////////////////////////////////////////////
-// address registers
+// address and address enable registers
 ///////////////////////////////////////////////////////////////////////////////
 
+    // XADR registers
     DFFE #(
         .INIT (1'b0)
     ) embedded_flash_controller_xadr [XADR_WIDTH-1:0] (
@@ -77,6 +78,7 @@ module embedded_flash_controller #(
         .Q   (flash_xadr)
     );
 
+    // YADR registers
     DFFE #(
         .INIT (1'b0)
     ) embedded_flash_controller_yadr [YADR_WIDTH-1:0] (
@@ -86,6 +88,22 @@ module embedded_flash_controller #(
         .Q   (flash_yadr)
     );
 
+    logic flash_enable;
+
+    // flash address enable
+    DFFR #(
+        .INIT (1'b0)
+    ) embedded_flash_controller_enable (
+        .D     (bus_req_valid),
+        .CLK   (clk),
+        .RESET (rst),
+        .Q     (flash_enable)
+    );
+
+    // both XE/YE are driven by flash_enable
+    assign flash_xe = flash_enable;
+    assign flash_ye = flash_enable;
+
 ///////////////////////////////////////////////////////////////////////////////
 // protocol FSM
 ///////////////////////////////////////////////////////////////////////////////
@@ -94,124 +112,137 @@ module embedded_flash_controller #(
     case (PROTOCOL_CYCLES)
 
         // 1 clock period access protocol
-        1: begin: cyc1
+        1: begin: cyc_1
 
-            logic flash_enable;
-            logic flash_toggle_posedge;
-            logic flash_toggle_negedge;
-            logic flash_toggle;
-
-            // flash address enable
-            DFFR #(
-                .INIT (1'b0)
-            ) embedded_flash_controller_enable (
-                .D     (bus_req_valid),
-                .CLK   (clk),
-                .RESET (rst),
-                .Q     (flash_enable)
-            );
-
-            // both XE/YE are driven by flash_enable
-            assign flash_xe = flash_enable;
-            assign flash_ye = flash_enable;
+            logic flash_detect_pos;
+            logic flash_detect_buf;
+            logic flash_detect_neg;
+            logic flash_detect;
 
             // flash detect toggling on rising clock edge
             DFFR #(
                 .INIT (1'b0)
-            ) embedded_flash_controller_toggle_posedge (
-                .D     (bus_req_valid ^ flash_toggle_posedge),
+            ) embedded_flash_controller_pos (
+                .D     (bus_req_valid ^ flash_detect_pos),
                 .CLK   (clk),
                 .RESET (rst),
-                .Q     (flash_toggle_posedge)
+                .Q     (flash_detect_pos)
             );
 
-            // negedge clocked follower of flash_toggle_posedge
-            DFFNR #(
-                .INIT (1'b0)
-            ) embedded_flash_controller_toggle_negedge (
-                .D     (flash_toggle_posedge),
-                .CLK   (clk),
-                .RESET (rst),
-                .Q     (flash_toggle_negedge)
-            );
-
-            // SE is the XOR of posedge/negedge toggling signals
-            LUT4 #(
-                .INIT (16'b0000_0000_0000_0110)
-            ) embedded_flash_controller_delay_lut (
-                .F  (flash_toggle),
-                .I0 (flash_toggle_posedge),
-                .I1 (flash_toggle_negedge),
-                .I2 (1'b0),
-                .I3 (1'b0)
-            );
-
-            // model LUT propagation delay for simulation
-            assign #1 flash_se = flash_toggle;
-
-            // single clock period protocol is always ready
-            assign bus_req_ready = 1'b1;
-
-        end: cyc1
-
-        // 2+ clock period access protocol
-        2: begin: cyc2
-
-            // FSM states encode signals {ready, SE, [X/Y]E}
-            localparam bit [3-1:0] FSM_IDLE   = 3'b000;  // idle (XE/YE are not active)
-            localparam bit [3-1:0] FSM_DETECT = 3'b011;  // SE active
-            localparam bit [3-1:0] FSM_DATA   = 3'b101;  // data available
-
-            logic [3-1:0] fsm_state;
-
-            always_ff @(posedge clk, posedge rst)
-            if (rst) begin
-                fsm_state <= FSM_IDLE;
-            end else begin
-                case (fsm_state)
-                    FSM_IDLE: begin
-                        if (bus_req_valid)  fsm_state <= FSM_DETECT;
-                    end
-                    FSM_DETECT  : begin
-                        fsm_state <= FSM_DATA;
-                        // read data is sampled in this state
-                    end
-                    FSM_DATA: begin
-                        // only enter the idle state if there are no pending requests
-                        if (bus_req_valid)  fsm_state <= FSM_DETECT;
-                        else                fsm_state <= FSM_IDLE;
-                    end
-                    default: begin end
-                endcase
-            end
-
-            // FSM states encode signals {ready, SE, [X/Y]E}
-            assign flash_xe = fsm_state[0];
-            assign flash_ye = fsm_state[0];
-
+            // delay buffer for the rising edge of SE
             LUT4 #(
                 .INIT (16'b0000_0000_0000_0010)
-            ) embedded_flash_controller_delay_lut (
-                .F  (flash_se),
-                .I0 (fsm_state[1]),
+            ) embedded_flash_controller_buf (
+                .F  (flash_detect_buf),
+                .I0 (flash_detect_pos),
                 .I1 (1'b0),
                 .I2 (1'b0),
                 .I3 (1'b0)
             );
 
-            assign bus_req_ready = fsm_state[1];
+            // negedge clocked follower of flash_detect_pos
+            DFFNR #(
+                .INIT (1'b0)
+            ) embedded_flash_controller_neg (
+                .D     (flash_detect_buf),
+                .CLK   (clk),
+                .RESET (rst),
+                .Q     (flash_detect_neg)
+            );
 
-        end: cyc2
+            // SE is the XOR of posedge/negedge toggling signals
+            LUT4 #(
+                .INIT (16'b0000_0000_0000_0110)
+            ) embedded_flash_controller_xor (
+                .F  (flash_detect),
+                .I0 (flash_detect_buf),
+                .I1 (flash_detect_neg),
+                .I2 (1'b0),
+                .I3 (1'b0)
+            );
 
-        default: begin
-            // TODO implement longer access sequences
-        end
+            // model LUT propagation delay for simulation
+            assign #1 flash_se = flash_detect;
 
+            // single clock period protocol is always ready
+            assign bus_req_ready = 1'b1;
+
+        end: cyc_1
+
+        // 2+ clock period access protocol
+        default: begin: cyc_n
+
+            logic fsm_start;         // FSM start
+            logic fsm_pulse = 1'b0;  // cycle first pulse
+
+            // Flash detect pulse
+            DFFR #(
+                .INIT (1'b0)
+            ) embedded_flash_controller_pls (
+                .D     (bus_req_valid & fsm_start),
+                .CLK   (clk),
+                .RESET (rst),
+                .Q     (fsm_pulse)
+            );
+
+            // Flash SE signal delay buffer
+            LUT4 #(
+                .INIT (16'b0000_0000_0000_0010)
+            ) embedded_flash_controller_buf (
+                .F  (flash_se),
+                .I0 (fsm_pulse),
+                .I1 (1'b0),
+                .I2 (1'b0),
+                .I3 (1'b0)
+            );
+
+            // protocol FSM
+            if (PROTOCOL_CYCLES == 2) begin: cyc_2
+
+                // FSM start
+                assign fsm_start = ~fsm_pulse;
+
+                // system bus READY signal
+                assign bus_req_ready = fsm_pulse;
+
+            end: cyc_2
+            else begin: cyc_n
+
+                logic [$clog2(PROTOCOL_CYCLES)-1:0] fsm_counter =  'd0;  // cycle counter
+
+                // FSM start
+                assign fsm_start = ~|fsm_counter;
+
+                // cycle counter
+                always_ff @(posedge clk, posedge rst)
+                if (rst) begin
+                    fsm_counter <= 'd0;
+                end else begin
+                    if (bus_req_valid) begin
+                        if (bus_req_ready)  fsm_counter <= 'd0;
+                        else                fsm_counter <= fsm_counter + 'd1;
+                    end
+                end
+    
+                // system bus READY signal
+                always_ff @(posedge clk, posedge rst)
+                if (rst) begin
+                    bus_req_ready <= 'd0;
+                end else begin
+                    bus_req_ready <= bus_req_valid & (fsm_counter == PROTOCOL_CYCLES-2);
+                end
+
+            end: cyc_n
+
+        end: cyc_n
 
     endcase
     endgenerate
 
-    // read response data
+///////////////////////////////////////////////////////////////////////////////
+// protocol response data registers (optional)
+///////////////////////////////////////////////////////////////////////////////
+
     if (PROTOCOL_REGISTER) begin: registered
 
         // low segment of read data (used in placement)

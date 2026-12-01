@@ -27,7 +27,6 @@ module tangnano9k_flash_timing_tb #(
         S = 2'b11;
 
         // short "reset" button press
-        repeat(4)  @(posedge XTAL_IN);
         S[1] <= 1'b0;
         repeat(4)  @(posedge XTAL_IN);
         S[1] <= 1'b1;
