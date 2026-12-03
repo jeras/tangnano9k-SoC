@@ -89,7 +89,7 @@ module tangnano9k_flash_timing #(
 ///////////////////////////////////////////////////////////////////////////////
 
     embedded_flash_controller #(
-`ifndef YOSYS
+`ifndef YOSYS_SLANG
         .PROTOCOL_CYCLES   (1),
         .PROTOCOL_REGISTER (1'b0)
 `endif

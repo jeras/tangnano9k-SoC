@@ -189,8 +189,10 @@ module tangnano9k_flash_demo #(
     assign flash_req_addr = fsm_cnt[ADDR_WIDTH-1:0];
 
     embedded_flash_controller #(
+`ifndef YOSYS_SLANG
         .PROTOCOL_CYCLES   (1),
         .PROTOCOL_REGISTER (1'b0)
+`endif
     ) flash_ctrl (
         // system signals
         .clk  (clk),

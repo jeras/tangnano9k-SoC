@@ -12,7 +12,8 @@ echo "==========================================================================
 echo "= P&R"
 echo "================================================================================"
 
-nextpnr-himbaechel --gui \
+#nextpnr-himbaechel --gui \
+nextpnr-himbaechel \
     --json   ${PRJ}.json \
     --device 'GW1NR-LV9QN88PC6/I5' \
     --vopt   family='GW1N-9C' \
