@@ -5,14 +5,6 @@
 // FLASH608K primitive locations
 ////////////////////////////////////////////////////////////////////////////////
 
-# flash address XADR/YADR and address enable XE/YE signals are placed into the (0, 0) corner
-GROUP flash_address = {"*embedded_flash_controller_xadr[*]" "*embedded_flash_controller_yadr[*]" "*embedded_flash_controller_enable"};
-GRP_LOC flash_address R[2:3]C[2:3];
-
-# 1 cycle access
-GROUP flash_control = {"*embedded_flash_controller_pos" "*embedded_flash_controller_buf" "*embedded_flash_controller_neg" "*embedded_flash_controller_xor"};
-GRP_LOC flash_control R[2:3]C[2:3];
-
 ////////////////////////////////////////////////////////////////////////////////
 // single purpose IO (can be defined for all projects)
 ////////////////////////////////////////////////////////////////////////////////

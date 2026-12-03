@@ -89,8 +89,10 @@ module tangnano9k_flash_timing #(
 ///////////////////////////////////////////////////////////////////////////////
 
     embedded_flash_controller #(
+`ifndef YOSYS
         .PROTOCOL_CYCLES   (1),
         .PROTOCOL_REGISTER (1'b0)
+`endif
     ) flash_ctrl (
         // system signals
         .clk  (clk),

@@ -172,8 +172,8 @@ module embedded_flash_controller #(
         // 2+ clock period access protocol
         default: begin: cyc_n
 
-            logic fsm_start;         // FSM start
-            logic fsm_pulse = 1'b0;  // cycle first pulse
+            logic       fsm_start;  // FSM start
+            logic [1:0] fsm_pulse;  // cycle first pulse
 
             // Flash detect pulse
             DFFR #(
@@ -182,15 +182,15 @@ module embedded_flash_controller #(
                 .D     (bus_req_valid & fsm_start),
                 .CLK   (clk),
                 .RESET (rst),
-                .Q     (fsm_pulse)
+                .Q     (fsm_pulse[0])
             );
 
             // Flash SE signal delay buffer
             LUT4 #(
                 .INIT (16'b0000_0000_0000_0010)
-            ) embedded_flash_controller_buf (
-                .F  (flash_se),
-                .I0 (fsm_pulse),
+            ) embedded_flash_controller_buf [1:0] (
+                .F  ({flash_se, fsm_pulse[1]}),
+                .I0 ({fsm_pulse}),
                 .I1 (1'b0),
                 .I2 (1'b0),
                 .I3 (1'b0)

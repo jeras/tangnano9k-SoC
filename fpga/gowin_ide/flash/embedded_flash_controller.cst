@@ -15,7 +15,7 @@ GROUP flash_control = {"*embedded_flash_controller_pos" "*embedded_flash_control
 GRP_LOC flash_control R[2:3]C[2:3];
 
 # >1 cycle access
-GROUP flash_control = {"*embedded_flash_controller_pls" "*embedded_flash_controller_buf"};
+GROUP flash_control = {"*embedded_flash_controller_pls" "*embedded_flash_controller_buf[*]"};
 GRP_LOC flash_control R[2:3]C[2:3];
 
 # flash read data DOUT[12:0] (low segment) signals are placed into the (0, 0) corner
