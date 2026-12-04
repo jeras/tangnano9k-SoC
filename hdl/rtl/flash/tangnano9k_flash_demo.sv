@@ -94,6 +94,9 @@ module tangnano9k_flash_demo #(
 // system signals
 ///////////////////////////////////////////////////////////////////////////////
 
+    // global set/reset (active low)
+    GSR GSR (1'b1);
+
     // system clock
     assign clk = XTAL_IN;
 

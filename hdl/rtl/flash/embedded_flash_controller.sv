@@ -208,7 +208,9 @@ module embedded_flash_controller #(
             end: cyc_2
             else begin: cyc_n
 
-                logic [$clog2(PROTOCOL_CYCLES)-1:0] fsm_counter =  'd0;  // cycle counter
+                localparam PROTOCOL_CYCLES_LOG = $clog2(PROTOCOL_CYCLES);
+
+                logic [PROTOCOL_CYCLES_LOG-1:0] fsm_counter = 'd0;  // cycle counter
 
                 // FSM start
                 assign fsm_start = ~|fsm_counter;
@@ -223,7 +225,7 @@ module embedded_flash_controller #(
                         else                fsm_counter <= fsm_counter + 'd1;
                     end
                 end
-    
+
                 // system bus READY signal
                 always_ff @(posedge clk, posedge rst)
                 if (rst) begin
