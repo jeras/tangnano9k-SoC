@@ -1,7 +1,16 @@
 # Embedded flash controller
 
-In the current state this are more like instructions on how to build your custom
-embedded flash controller than a parameterized general purpose IP block.
+## Introduction
+
+Features:
+* for `FLASH608K` user flash inside Gowin GW1NR-LV9QN88PC6/I5 FPGA devices,
+* only read support (erase and write are not supported),
+* high throughput (no wasted cycles, all system bus time goes toward meeting Flash access time),
+* small size (no wasted logic),
+* writen in Verilog,
+* includes simulation code and hardware tests for _Tang Nano 9k_.
+
+## Parameters and ports
 
 ## System bus protocol
 
