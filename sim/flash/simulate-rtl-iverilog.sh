@@ -13,6 +13,4 @@ iverilog -g2023 \
 ../../hdl/rtl/flash/tangnano9k_flash_demo.sv \
 ../../hdl/tbn/flash/tangnano9k_flash_demo_tb.sv
 
-#../impl/qwsynthesis/tangnano9k_flash_demo.vg
-
 vvp tangnano9k_flash_demo_tb
