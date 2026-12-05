@@ -6,11 +6,33 @@ Features:
 * for `FLASH608K` user flash inside Gowin GW1NR-LV9QN88PC6/I5 FPGA devices,
 * only read support (erase and write are not supported),
 * high throughput (no wasted cycles, all system bus time goes toward meeting Flash access time),
+* primitive placement constraints for optimal timing,
 * small size (no wasted logic),
 * writen in Verilog,
-* includes simulation code and hardware tests for _Tang Nano 9k_.
+* includes simulation code for cheking the protocol and timing,
+* includes and hardware tests for _Tang Nano 9k_.
 
 ## Parameters and ports
+
+| parameter           | type  | default | description |
+|---------------------|-------|---------|-------------|
+| `PROTOCOL_CYCLES`   | `int` |     `1` | Access length in clock periods. |
+| `PROTOCOL_REGISTER` | `bit` |  `1'b0` | Enable optional read data register, combinational output by default. |
+
+The `PROTOCOL_CYCLES` parameter defines how long does it take for the handshake
+to respond with READY after VALID is asserted thus completing the transfer request.
+The `PROTOCOL_REGISTER` allows the choice between combinational (`1'b0`) and registered (`1'b1`) read data signals.
+In case of registered signals, read data is delayed one extra clock period compared to the combinational option.
+Details (timing diagrams, ...) can be found further in the document.
+
+| port            | direction |  type                    | description |
+|-----------------|-----------|--------------------------|-------------|
+| `clk`           | `input`   | `logic`                  | System clock. |
+| `rst`           | `input`   | `logic`                  | System reset. |
+| `bus_req_valid` | `input`   | `logic`                  | Bus request handshake VALID. |
+| `bus_req_addr`  | `input`   | `logic [ADDR_WIDTH-1:0]` | Bus request byte address (lowest 2 bits are ignored). |
+| `bus_req_ready` | `output`  | `logic`                  | Bus request handshake READY. |
+| `bus_rdt_data`  | `output`  | `logic [DATA_WIDTH-1:0]` | Bus response read data. |
 
 ## System bus protocol
 
@@ -25,7 +47,7 @@ to extend the access to a slow peripheral (in this case),
 or the interconnect to indicate when the arbiter
 is giving access to the observed manager.
 
-The described Flash controllers all follow a similar principle to SRAM (synchronous RAM),
+The described Flash controller configurations all follow a similar principle to SRAM (synchronous RAM),
 The setup timing for the address is low and
 read data is available after the rising edge of the clock (after a clock to output delay).
 
@@ -42,7 +64,7 @@ This is similar to enabling the read data register for BSRAM.
 ## Flash protocol
 
 For all discussed controller implementations the `XADDR`/`YADDR` registered
-and at the same clock edge `XE`/`YE` are driven high.
+and at the same clock rising edge `XE`/`YE` are driven high.
 
 The read data signal can be either forwarded combinationaly to the rest of the SoC,
 In this case the setup delay within the SoC must be added to the Flash access time (_25ns_)
@@ -51,6 +73,52 @@ when calculating the maximum clock frequency.
 As an alternative, the read data signals can be registered within the controller.
 In this case the controller timing can be calculated manually,
 while for the rest of the SoC the timing can be just a simple clock period constraint.
+
+See the APPENDIX to understand the reasoning behind this implementation
+compared to other common implementations.
+
+### Single cycle protocol
+
+With `PROTOCOL_CYCLES == 1` the system bus request handshake and the flash access protocol
+take a single clock period. The `SE` signal pulse is only half clock period wide.
+
+The single cycle protocol can be used up to about _40MHz_ (_25ns_ access time) clock frequency.
+Read the remaining of the documentation to understand all timing considerations.
+
+![Single cycle protocol](protocol_cyc_1.svg)
+
+**WARNING:** A falling clock edge driven Flip-Flop is used for this configuration,
+and it seems to consume an entire CFU by itself.
+I did not check the Gowin documentation yet, to see whether the clock edge can be selected
+with a granularity smaller than the CFU.
+
+### Multi cycle protocol
+
+With `PROTOCOL_CYCLES >= 1` the system bus request handshake and the flash access protocol
+take `PROTOCOL_CYCLES` clock periods. The `SE` signal pulse is a single clock period wide.
+
+The multi cycle protocol must be used above about _40MHz_ (_25ns_ access time) clock frequency (_Fclk_).
+The `PROTOCOL_CYCLES` parameter can be calculated as _ceil(Fclk/40MHz)_.
+Read the remaining of the documentation to understand all timing considerations.
+
+![Multi cycle protocol](protocol_cyc_n.svg)
+
+### Address prediction/prefetch
+
+In case of a registered read data configuration the read data
+is delayed 2 clock periods compared to the handshake,
+which is not ideal for a tightly coupled system bus.
+
+Since most access patterns are sequential,
+a controller can increment the request address and prefetch the next address.
+If the next system bus request address matches the prediction the response
+can take a single cycle, if the address does not match the prediction,
+the request takes another clock cycle.
+
+## APPENDIX: Reasoning behind the protocol
+
+The Flash access protocol in this controller differs significantly from the current common approach.
+This appendix provides the reasoning behind the implementation.
 
 ### Common approach
 
@@ -137,31 +205,17 @@ Based on my understanding of Gowin `LUT4` logic, glitches should not be a proble
 
 WARNING: the same warning about interconnect timing repeatability applies here.
 
-### Address prediction/prefetch
-
-In case of a registered read data configuration the read data
-is delayed 2 clock periods compared to the handshake,
-which is not ideal for a tightly coupled system bus.
-
-Since most access patterns are sequential,
-a controller can increment the request address and prefetch the next address.
-If the next system bus request address matches the prediction the response
-can take a single cycle, if the address does not match the prediction,
-the request takes another clock cycle.
-
-## Conclusions
-
-Recommendations ...
-
-## APPENDIX: Test demo
+## APPENDIX: Test demo and timing testbench
 
 The demo is designed for the **Tang Nano 9k** board
 (608kb or 76kB of Flash memory).
 
 A few notes on the RTL design:
 * The Flash control signals `[X/Y]E`, `SE` and `VALID`/`READY` are encoded into the FSM states themselves,
-  since only 4 signals control the FSM, all can be implemented using only LUT4.
+  since only 4 signals control the FSM (VALID and counter), all can be implemented using only LUT4.
   So there is the FSM does not consume any additional logic.
+* Some primitive instances of `DFF*` and `LUT4` are used instead of simple `always_ff` statements,
+  this allows for simple wildcard references for placement constraints.
 * While the controller could be tested using a RISC-V CPU,
   I thought it would be easier writing a custom FSM for the demo,
   than finding a simple RISC-V CPU performing back to back reads each clock period.
@@ -224,9 +278,25 @@ Simulate using _Questa_:
 
 ### Synthesis
 
+#### Gowin IDE
+
 A Gowin IDE project can be found in the `fpga/gowin_ide/flash` folder.
 
-**WARNING:** I did not run synthesis with Yosys yet.
+#### Yosys/Apicula
+
+The demo project can be compiled with Yosys:
+```sh
+cd fpga/yosys/flash
+./tangnano9k_flash_demo.sh
+```
+
+**WARNING:** While it seems the Flash is properly read,
+it seems Yosys does not infer the BSRAM buffer correctly,
+so the data received over UART does not match the reference
+(upper and lower 16-bit of each 32-bit word are swapped).
+
+**WARNING:** Nextpnr does not seem to support primitive instance placing constraints
+`INS_LOC`, `GROUP` and `GRP_LOC`.
 
 ### FPGA board programming
 
@@ -270,167 +340,32 @@ diff flash_contents.txt incrementing_lines.txt
 
 ## APPENDIX: Placement
 
-NOTES:
-* With the current RTL, Gowin IDE combines the Flash `XE`/`YE` signal
-  with the BSRAM write enable signal and places it in the middle of the chip.
-  If I place the `XE`/`YE` DFF into the R2C2 corner where the Flash connections are,
-  I might have to explicitly allow for duplication of this DFF.
+A discussion about where the user flash is connected to the grid
+can be found in this [Apicula issue]() discussion.
 
-```
-ipdb> db.extra_func[0, 0]['userflash']
-{
-    'type': 'FLASH608K',
-    'outs': {
-        'DOUT0': 'F1',
-        'DOUT1': 'F2',
-        'DOUT2': 'F3',
-        'DOUT3': 'F6',
-        'DOUT4': 'F7',
-        'DOUT5': 'OF0',
-        'DOUT6': 'OF1',
-        'DOUT7': 'OF2',
-        'DOUT8': 'OF3',
-        'DOUT9': 'OF4',
-        'DOUT10': 'OF5',
-        'DOUT11': 'OF6',
-        'DOUT12': 'OF7',
-        'DOUT13': 'USERFLASHDOUT13Q5',
-        'DOUT14': 'USERFLASHDOUT14Q6',
-        'DOUT15': 'USERFLASHDOUT15Q7',
-        'DOUT16': 'USERFLASHDOUT16F0',
-        'DOUT17': 'USERFLASHDOUT17F1',
-        'DOUT18': 'USERFLASHDOUT18F2',
-        'DOUT19': 'USERFLASHDOUT19F3',
-        'DOUT20': 'USERFLASHDOUT20F4',
-        'DOUT21': 'USERFLASHDOUT21F5',
-        'DOUT22': 'USERFLASHDOUT22F6',
-        'DOUT23': 'USERFLASHDOUT23F7',
-        'DOUT24': 'USERFLASHDOUT24Q0',
-        'DOUT25': 'USERFLASHDOUT25Q1',
-        'DOUT26': 'USERFLASHDOUT26Q2',
-        'DOUT27': 'USERFLASHDOUT27Q3',
-        'DOUT28': 'USERFLASHDOUT28Q4',
-        'DOUT29': 'USERFLASHDOUT29F7',
-        'DOUT30': 'USERFLASHDOUT30F5',
-        'DOUT31': 'USERFLASHDOUT31F4'
-    },
-    'ins': {
-        'DIN0': 'USERFLASHDIN0C0',
-        'DIN1': 'USERFLASHDIN1C1',
-        'DIN2': 'USERFLASHDIN2C2',
-        'DIN3': 'USERFLASHDIN3C3',
-        'DIN4': 'USERFLASHDIN4C4',
-        'DIN5': 'USERFLASHDIN5C5',
-        'DIN6': 'USERFLASHDIN6C6',
-        'DIN7': 'USERFLASHDIN7C7',
-        'DIN8': 'USERFLASHDIN8A6',
-        'DIN9': 'USERFLASHDIN9A7',
-        'DIN10': 'USERFLASHDIN10A5',
-        'DIN11': 'USERFLASHDIN11A4',
-        'DIN12': 'USERFLASHDIN12A3',
-        'DIN13': 'USERFLASHDIN13A2',
-        'DIN14': 'USERFLASHDIN14A1',
-        'DIN15': 'USERFLASHDIN15A0',
-        'DIN16': 'USERFLASHDIN16B7',
-        'DIN17': 'USERFLASHDIN17B6',
-        'DIN18': 'USERFLASHDIN18B5',
-        'DIN19': 'USERFLASHDIN19B4',
-        'DIN20': 'USERFLASHDIN20B3',
-        'DIN21': 'USERFLASHDIN21B2',
-        'DIN22': 'USERFLASHDIN22B1',
-        'DIN23': 'USERFLASHDIN23B0',
-        'DIN24': 'USERFLASHDIN24D7',
-        'DIN25': 'USERFLASHDIN25D6',
-        'DIN26': 'USERFLASHDIN26D5',
-        'DIN27': 'USERFLASHDIN27D4',
-        'DIN28': 'USERFLASHDIN28D3',
-        'DIN29': 'USERFLASHDIN29D2',
-        'DIN30': 'USERFLASHDIN30D1',
-        'DIN31': 'USERFLASHDIN31D0',
-        'XE': 'A1',
-        'YE': 'A2',
-        'SE': 'A0',
-        'PROG': 'A3',
-        'ERASE': 'C6',
-        'NVSTR': 'C7',
-        'XADR0': 'D5',
-        'XADR1': 'D4',
-        'XADR2': 'D3',
-        'XADR3': 'D2',
-        'XADR4': 'D1',
-        'XADR5': 'D0',
-        'XADR6': 'D6',
-        'XADR7': 'B1',
-        'XADR8': 'B0',
-        'YADR0': 'B7',
-        'YADR1': 'B6',
-        'YADR2': 'B5',
-        'YADR3': 'B4',
-        'YADR4': 'B3',
-        'YADR5': 'B2',
-        'INUSEN': 'C0'
-    }
-}
-```
+According to the Apicula project, the FLash is connected to the FPGA grid as follows:
+* Control (`XE`, `YE`, `SE`, `PROG`, `ERASE`, `NVSTR`) and address (`XADR[8:0]`, `YADR[5:0]`) inputs
+  are connected inside tile `X0Y0` (`nextpnr` notation).
+  The Gowin IDE florplan notation would probably be (`R1C1`).
+* Write data inputs (`DIN[32:0]`) are connected inside tile `X9Y46` (`nextpnr` notation)
+  The Gowin IDE florplan notation would probably be (`R10C47`).
+* Data outputs (`DOUT[12:0]`) are connected inside tile `X0Y0`.
+  Data outputs (`DOUT[31:13]`) are connected inside tile `X9Y46`.
 
-```
-ipdb> find_node_key('FLASH_OUT')
-* X0Y0/USERFLASHDOUT13Q5 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT13Q5'), (9, 46, 'Q5')})
-* X0Y0/USERFLASHDOUT14Q6 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT14Q6'), (9, 46, 'Q6')})
-* X0Y0/USERFLASHDOUT15Q7 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT15Q7'), (9, 46, 'Q7')})
-* X0Y0/USERFLASHDOUT16F0 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT16F0'), (9, 46, 'F0')})
-* X0Y0/USERFLASHDOUT17F1 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT17F1'), (9, 46, 'F1')})
-* X0Y0/USERFLASHDOUT18F2 ('FLASH_OUT', {(9, 46, 'F2'), (0, 0, 'USERFLASHDOUT18F2')})
-* X0Y0/USERFLASHDOUT19F3 ('FLASH_OUT', {(9, 46, 'F3'), (0, 0, 'USERFLASHDOUT19F3')})
-* X0Y0/USERFLASHDOUT20F4 ('FLASH_OUT', {(9, 46, 'F4'), (0, 0, 'USERFLASHDOUT20F4')})
-* X0Y0/USERFLASHDOUT21F5 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT21F5'), (9, 46, 'F5')})
-* X0Y0/USERFLASHDOUT22F6 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT22F6'), (9, 46, 'F6')})
-* X0Y0/USERFLASHDOUT23F7 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT23F7'), (9, 46, 'F7')})
-* X0Y0/USERFLASHDOUT24Q0 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT24Q0'), (9, 46, 'Q0')})
-* X0Y0/USERFLASHDOUT25Q1 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT25Q1'), (9, 46, 'Q1')})
-* X0Y0/USERFLASHDOUT26Q2 ('FLASH_OUT', {(9, 46, 'Q2'), (0, 0, 'USERFLASHDOUT26Q2')})
-* X0Y0/USERFLASHDOUT27Q3 ('FLASH_OUT', {(9, 46, 'Q3'), (0, 0, 'USERFLASHDOUT27Q3')})
-* X0Y0/USERFLASHDOUT28Q4 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT28Q4'), (9, 46, 'Q4')})
-* X0Y0/USERFLASHDOUT29F7 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT29F7'), (0, 46, 'F7')})
-* X0Y0/USERFLASHDOUT30F5 ('FLASH_OUT', {(0, 0, 'USERFLASHDOUT30F5'), (0, 46, 'F5')})
-* X0Y0/USERFLASHDOUT31F4 ('FLASH_OUT', {(0, 46, 'F4'), (0, 0, 'USERFLASHDOUT31F4')})
-```
+See the [embedded_flash_controller.cst](../../fpga/gowin_ide/flash/embedded_flash_controller.cst)
+constraint file and the `*.cst` files for the demo to understand
+how to write instance location constraints.
 
-```
-ipdb> find_node_key('FLASH_IN')
-* X0Y0/USERFLASHDIN0C0 ('FLASH_IN', {(0, 0, 'USERFLASHDIN0C0'), (9, 46, 'C0')})
-* X0Y0/USERFLASHDIN1C1 ('FLASH_IN', {(0, 0, 'USERFLASHDIN1C1'), (9, 46, 'C1')})
-* X0Y0/USERFLASHDIN2C2 ('FLASH_IN', {(9, 46, 'C2'), (0, 0, 'USERFLASHDIN2C2')})
-* X0Y0/USERFLASHDIN3C3 ('FLASH_IN', {(9, 46, 'C3'), (0, 0, 'USERFLASHDIN3C3')})
-* X0Y0/USERFLASHDIN4C4 ('FLASH_IN', {(0, 0, 'USERFLASHDIN4C4'), (9, 46, 'C4')})
-* X0Y0/USERFLASHDIN5C5 ('FLASH_IN', {(0, 0, 'USERFLASHDIN5C5'), (9, 46, 'C5')})
-* X0Y0/USERFLASHDIN6C6 ('FLASH_IN', {(0, 0, 'USERFLASHDIN6C6'), (9, 46, 'C6')})
-* X0Y0/USERFLASHDIN7C7 ('FLASH_IN', {(0, 0, 'USERFLASHDIN7C7'), (9, 46, 'C7')})
-* X0Y0/USERFLASHDIN8A6 ('FLASH_IN', {(9, 46, 'A6'), (0, 0, 'USERFLASHDIN8A6')})
-* X0Y0/USERFLASHDIN9A7 ('FLASH_IN', {(9, 46, 'A7'), (0, 0, 'USERFLASHDIN9A7')})
-* X0Y0/USERFLASHDIN10A5 ('FLASH_IN', {(9, 46, 'A5'), (0, 0, 'USERFLASHDIN10A5')})
-* X0Y0/USERFLASHDIN11A4 ('FLASH_IN', {(0, 0, 'USERFLASHDIN11A4'), (9, 46, 'A4')})
-* X0Y0/USERFLASHDIN12A3 ('FLASH_IN', {(9, 46, 'A3'), (0, 0, 'USERFLASHDIN12A3')})
-* X0Y0/USERFLASHDIN13A2 ('FLASH_IN', {(0, 0, 'USERFLASHDIN13A2'), (9, 46, 'A2')})
-* X0Y0/USERFLASHDIN14A1 ('FLASH_IN', {(0, 0, 'USERFLASHDIN14A1'), (9, 46, 'A1')})
-* X0Y0/USERFLASHDIN15A0 ('FLASH_IN', {(9, 46, 'A0'), (0, 0, 'USERFLASHDIN15A0')})
-* X0Y0/USERFLASHDIN16B7 ('FLASH_IN', {(0, 0, 'USERFLASHDIN16B7'), (9, 46, 'B7')})
-* X0Y0/USERFLASHDIN17B6 ('FLASH_IN', {(0, 0, 'USERFLASHDIN17B6'), (9, 46, 'B6')})
-* X0Y0/USERFLASHDIN18B5 ('FLASH_IN', {(0, 0, 'USERFLASHDIN18B5'), (9, 46, 'B5')})
-* X0Y0/USERFLASHDIN19B4 ('FLASH_IN', {(9, 46, 'B4'), (0, 0, 'USERFLASHDIN19B4')})
-* X0Y0/USERFLASHDIN20B3 ('FLASH_IN', {(0, 0, 'USERFLASHDIN20B3'), (9, 46, 'B3')})
-* X0Y0/USERFLASHDIN21B2 ('FLASH_IN', {(9, 46, 'B2'), (0, 0, 'USERFLASHDIN21B2')})
-* X0Y0/USERFLASHDIN22B1 ('FLASH_IN', {(0, 0, 'USERFLASHDIN22B1'), (9, 46, 'B1')})
-* X0Y0/USERFLASHDIN23B0 ('FLASH_IN', {(9, 46, 'B0'), (0, 0, 'USERFLASHDIN23B0')})
-* X0Y0/USERFLASHDIN24D7 ('FLASH_IN', {(0, 0, 'USERFLASHDIN24D7'), (9, 46, 'D7')})
-* X0Y0/USERFLASHDIN25D6 ('FLASH_IN', {(9, 46, 'D6'), (0, 0, 'USERFLASHDIN25D6')})
-* X0Y0/USERFLASHDIN26D5 ('FLASH_IN', {(0, 0, 'USERFLASHDIN26D5'), (9, 46, 'D5')})
-* X0Y0/USERFLASHDIN27D4 ('FLASH_IN', {(0, 0, 'USERFLASHDIN27D4'), (9, 46, 'D4')})
-* X0Y0/USERFLASHDIN28D3 ('FLASH_IN', {(9, 46, 'D3'), (0, 0, 'USERFLASHDIN28D3')})
-* X0Y0/USERFLASHDIN29D2 ('FLASH_IN', {(0, 0, 'USERFLASHDIN29D2'), (9, 46, 'D2')})
-* X0Y0/USERFLASHDIN30D1 ('FLASH_IN', {(0, 0, 'USERFLASHDIN30D1'), (9, 46, 'D1')})
-* X0Y0/USERFLASHDIN31D0 ('FLASH_IN', {(9, 46, 'D0'), (0, 0, 'USERFLASHDIN31D0')})
-```
+**NOTE:** With the current constraints a single `LUT4` delay for `SE` gives only a _35ps_ margin
+for the time between the last address signal change and rising `SE`,
+while chaining two `LUT4` gives approximately _500ps_ margin.
+It might be possible to write constraints with better address signal timing
+so a single `LUT4` would provide enough delay for `SE` rising edge.
+
+To see the Flash signal timing,
+first build the `tangnano9k_flash_timing.gprj` Gowin IDE project,
+than run the timing annotated netlist simulation [simulate-timing-questa.sh](../../sim/flash/simulate-timing-questa.sh)
+and observe the resulting CSV waveforms.
 
 ## References
 
