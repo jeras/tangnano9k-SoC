@@ -15,7 +15,7 @@ module embedded_flash_controller #(
     parameter  int unsigned ADDR_WIDTH = XADR_WIDTH + YADR_WIDTH + $clog2(DATA_WIDTH/8),
     // flash protocol parameters
     parameter  int unsigned PROTOCOL_CYCLES   = 1,    // number of cycles (high clock rates are not supported yet)
-    parameter  int unsigned PROTOCOL_REGISTER = 1'b0  // read data register
+    parameter  bit          PROTOCOL_REGISTER = 1'b0  // read data register
 )(
     // system signals
     input  logic clk,
