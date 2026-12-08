@@ -12,7 +12,11 @@ module hyperram_phy #(
     // controller configuration
     parameter  int    FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
     // HyperRAM configuration (parameter defaults are also HyperRAM device defaults)
+`ifdef IVERILOG
+    parameter         DRIVE_STRENGTH       = "34ohm",
+`else
     parameter  string DRIVE_STRENGTH       = "34ohm",
+`endif
     parameter  int    INITIAL_LATENCY      = 7,
     parameter  bit    FIXED_LATENCY_ENABLE = 1'b1,
     parameter  bit    HYBRID_BURST_ENABLE  = 1'b1,
@@ -25,35 +29,38 @@ module hyperram_phy #(
     localparam int    BYTE_WIDTH           = DATA_WIDTH/8
     // NOTE: there are more detailed comments about parameters in the code below
 )(
-    // control interface
-    input  logic          ctl_clk,    // clock (independent from system bus clock)
-    input  logic          ctl_rst,    // reset (independent from system bus reset)
-    input  logic          ctl_valid,  // handshake valid (the interface is always ready)
-    input  logic  [4-1:0] ctl_addr ,  // write address
-    input  logic  [8-1:0] ctl_data ,  // write data
+    // control interface (separate clock domain)
+    input  logic                 ctl_clk,    // clock (independent from system bus clock)
+    input  logic                 ctl_rst,    // reset (independent from system bus reset)
+    input  logic                 ctl_valid,  // handshake valid (the interface is always ready)
+    input  logic         [4-1:0] ctl_addr ,  // write address
+    input  logic         [8-1:0] ctl_data ,  // write data
     // system clock/reset
-    input  logic          clk,        // SDR clock
-    input  logic          clk_ck,     // phase-shifted clock for driving CK/CK#
-    input  logic          rst,        // SDR reset
-    output logic          init_done,  // indicates the end of initialization delay
-    // PHY interface: request
-    input  logic                  phy_req_valid,  // request handshake valid
-    input  logic                  phy_req_type ,  // burst type 0: wrapped, 1: linear
-    input  logic                  phy_req_read ,  // 0: write, 1: read
-    input  logic [SIZE_WIDTH-1:0] phy_req_size ,  // read stream size (phy_req_size+1) in 16 bit words
-    input  logic [ADDR_WIDTH-1:0] phy_req_addr ,  // word (16-bit) address
-    output logic                  phy_req_ready,  // request handshake ready
-    // memory PHY interface: write data
-    input  logic [BYTE_WIDTH-1:0] phy_wdt_byte ,  // byte enable
-    input  logic [DATA_WIDTH-1:0] phy_wdt_data ,  // write data
-    input  logic                  phy_wdt_last ,  // last data word in write stream
-    input  logic                  phy_wdt_valid,  // valid write data is available (active clock stop)
-    output logic                  phy_wdt_ready,  // ready to accept write data
-    // memory PHY interface: read data
-    output logic [DATA_WIDTH-1:0] phy_rdt_data ,  // read data (byte enable is ignored)
-    output logic                  phy_rdt_strb ,  // strobe read data word
-    output logic                  phy_rdt_last ,  // marks last data word in the read stream
-    input  logic                  phy_rdt_pause,  // pause data strobes after ODDR delay (active clock stop)
+    input  logic                  clk,        // SDR clock
+    input  logic                  clk_ck,     // phase-shifted clock for driving CK/CK#
+    input  logic                  rst,        // SDR reset
+    // configuration write request/status
+    input  logic                  cfg_valid,  // handshake valid (indicates the start of the configuration sequence)
+    output logic                  cfg_ready,  // handshake ready (indicates the end of the configuration sequence)
+    input  logic          [2-1:0] cfg_index,  // sequence index inside configuration memory 0~3)
+    // interface: request
+    input  logic                  inf_req_valid,  // request handshake valid
+    output logic                  inf_req_ready,  // request handshake ready
+    input  logic                  inf_req_brst ,  // burst type 0: wrapped, 1: linear
+    input  logic                  inf_req_read ,  // 0: write, 1: read
+    input  logic [SIZE_WIDTH-1:0] inf_req_size ,  // read stream size (inf_req_size+1) in 16 bit words
+    input  logic [ADDR_WIDTH-1:0] inf_req_addr ,  // word (16-bit) address
+    // interface: memory write data
+    input  logic                  inf_wdt_valid,  // valid write data is available (active clock stop)
+    output logic                  inf_wdt_ready,  // ready to accept write data
+    input  logic                  inf_wdt_last ,  // last data word in write stream
+    input  logic [BYTE_WIDTH-1:0] inf_wdt_byte ,  // byte enable
+    input  logic [DATA_WIDTH-1:0] inf_wdt_data ,  // write data
+    // interface: memory read data
+    input  logic                  inf_rdt_pause,  // pause data strobes after ODDR delay (active clock stop)
+    output logic                  inf_rdt_strb ,  // strobe read data word
+    output logic                  inf_rdt_last ,  // marks last data word in the read stream
+    output logic [DATA_WIDTH-1:0] inf_rdt_data ,  // read data (byte enable is ignored)
     // HyperRAM physical interface
     output logic        O_psram_reset_n,
     output logic        O_psram_ck,
@@ -62,37 +69,6 @@ module hyperram_phy #(
     inout  logic       IO_psram_rwds,
     inout  logic [7:0] IO_psram_dq
 );
-
-///////////////////////////////////////////////////////////////////////////////
-// generate init_pulse after 150us initialization delay
-///////////////////////////////////////////////////////////////////////////////
-
-    // T_VCS power voltage (or reset release) to chip select time (150us)
-    // WARNING: be careful about integer division rounding errors
-    localparam T_VCS_VAL = FREQUENCY / 1000 * 150 / 1000;
-    localparam T_VCS_WIDTH = $clog2(T_VCS_VAL-1);
-
-    logic  [T_VCS_WIDTH-1:0] init_counter;    // counter value
-    logic  [T_VCS_WIDTH  :0] init_decrement;  // counter decremented value
-    logic                    init_underflow;  // counter underflow
-    logic                    init_pulse;      // initialization pulse
-
-    always_ff @(posedge clk, negedge rst)
-    if (rst) begin
-        init_counter <= T_VCS_VAL-1;
-        init_done    <= 1'b0;
-        init_pulse   <= 1'b0;
-    end else begin
-        // counter decrement underflow is used as indication the counter reached zero
-        if (~init_underflow) begin
-           init_counter <= init_decrement[T_VCS_WIDTH-1:0];
-        end
-        init_done  <= init_underflow;
-        init_pulse <= init_underflow & ~init_done;// Rising Edge Detect
-    end
-
-    assign init_decrement = {1'b0, init_counter} - 1'd1;
-    assign init_underflow = init_decrement[T_VCS_WIDTH];
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM configuration/status interface
@@ -170,47 +146,40 @@ module hyperram_phy #(
         default: '0
     };
 
-    // configuration memory readout signals
-    logic  [2-1:0] cfg_cnt;
-    logic  [2-1:0] cfg_idx;
-    logic [16-1:0] cfg_dq;
-
     // write to configuration memory (big endian)
-    always_ff @(ctl_clk)
+    always_ff @(posedge ctl_clk)
     if (ctl_valid) begin
         if (ctl_addr[0]) cfg_mem[ctl_addr][07:00] <= ctl_data;
         else             cfg_mem[ctl_addr][15:08] <= ctl_data;
     end
 
-    // configuration memory readout
-    assign cfg_dq = cfg_mem[{cfg_idx, cfg_cnt}];
-
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM FSM
 ///////////////////////////////////////////////////////////////////////////////
 
+    // configuration write request/status
+    logic          cfg_delay;  // configuration request valid delay
+    logic          cfg_pulse;  // configuration start pulse
+
     // system bus signals
-    wire           phy_transfer;
+    wire           inf_req_transfer;
+
+    // FSM configuration signals
+    logic  [2-1:0] fsm_cfg_index;
+    logic [16-1:0] fsm_cfg_dq;
 
     // FSM signals
+    logic          fsm_req_read;
+    logic          fsm_active;  // combinational start and cycle
     logic          fsm_cycle;
-    logic          fsm_config;
-    logic          fsm_write;
-    logic          fsm_read;
-    logic  [8-1:0] fsm_cnt;       // cycle counter
-    logic          fsm_last;
-    logic          fsm_extended;
-    logic [48-1:0] fsm_ac_cmb;   // address-control [47:0] combinational
-    logic [32-1:0] fsm_ac_reg;   // address-control [31:0] shift register
+    logic          fsm_cyc_config;
+    logic          fsm_cyc_read;
+    logic  [8-1:0] fsm_cyc_cnt;       // cycle counter
+    logic          fsm_cyc_last;
+    logic          fsm_cyc_extended;
 
-    localparam FIFO_SIZE = 16;
-    localparam FIFO_LOG2 = $clog2(FIFO_SIZE);
-
-    // write data FIFO
-    logic [BYTE_WIDTH+DATA_WIDTH-1:0] fifo_mem [0:FIFO_SIZE-1];
-    logic [BYTE_WIDTH+DATA_WIDTH-1:0] fifo_data;
-    logic [FIFO_LOG2-1:0] fifo_idx_i;
-    logic [FIFO_LOG2-1:0] fifo_idx_o;
+    logic [48-1:0] inf_req_ac_cmb;   // address-control [47:0] combinational
+    logic [32-1:0] fsm_req_ac_reg;   // address-control [31:0] shift register
 
     // DQ path multiplexer
     logic [2-1:0] fsm_dq_s;  // select
@@ -232,22 +201,35 @@ module hyperram_phy #(
     wire  [8-1:0] sdr_dq_i_p;
     wire  [8-1:0] sdr_dq_i_n;
 
-    // configuration memory addressing
-    assign cfg_cnt = fsm_cnt[1:0];
-    assign cfg_idx = 2'b0;
+    // configuration write request/status
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        cfg_delay <= 1'b0;
+        cfg_pulse <= 1'b0;
+        cfg_ready <= 1'b0;
+    end else begin
+        cfg_delay <= cfg_valid & ~cfg_ready;
+        cfg_pulse <= cfg_valid & ~cfg_delay;
+        cfg_ready <= fsm_cyc_last;
+    end
+
+//    assign cfg_ready = fsm_cyc_last;
+
+    // configuration memory readout
+    assign fsm_cfg_dq = cfg_mem[{fsm_cfg_index, fsm_cyc_cnt[2-1:0]}];
 
     // RWDS
-    assign sdr_rwds_o_p = fifo_data[16];
-    assign sdr_rwds_o_n = fifo_data[17];
+    assign sdr_rwds_o_p = inf_wdt_byte[0];
+    assign sdr_rwds_o_n = inf_wdt_byte[1];
 
     // AC field range:   [47]        , [46], [45]        , [44:16]           , [15:3]  , [2:0]
     // AC field name:    R/W#        , AS  , burst type  , address           , reserved, address
-    assign fsm_ac_cmb = {phy_req_read, 1'b0, phy_req_type, phy_req_addr[31:3], 13'b0   , phy_req_addr[2:0]};
+    assign inf_req_ac_cmb = {inf_req_read, 1'b0, inf_req_brst, inf_req_addr[31:3], 13'b0   , inf_req_addr[2:0]};
 
     // DQ multiplexer array
     //                  configuration   , AC (combinational)  , AC (shift register) , write data
-    assign fsm_dq_p = '{0: cfg_dq[15:08], 1: fsm_ac_cmb[47:40], 2: fsm_ac_reg[31:24], 3: fifo_data[07:00]};
-    assign fsm_dq_n = '{0: cfg_dq[07:00], 1: fsm_ac_cmb[39:32], 2: fsm_ac_reg[23:16], 3: fifo_data[15:08]};
+    assign fsm_dq_p = '{0: fsm_cfg_dq[15:08], 1: inf_req_ac_cmb[47:40], 2: fsm_req_ac_reg[31:24], 3: inf_wdt_data[07:00]};
+    assign fsm_dq_n = '{0: fsm_cfg_dq[07:00], 1: inf_req_ac_cmb[39:32], 2: fsm_req_ac_reg[23:16], 3: inf_wdt_data[15:08]};
 
     // DQ multiplexer
     assign sdr_dq_o_p = fsm_dq_p[fsm_dq_s];
@@ -255,10 +237,10 @@ module hyperram_phy #(
 
     // DQ multiplexer select
     always_comb begin
-        if      (fsm_config)    fsm_dq_s = 2'd0;  // configuration
-        else if (phy_transfer)  fsm_dq_s = 2'd1;  // AC (combinational)
-        else if (fsm_cnt < 4)   fsm_dq_s = 2'd2;  // AC (registered)
-        else                    fsm_dq_s = 2'd3;  // write data
+        if      (fsm_cyc_config)    fsm_dq_s = 2'd0;  // configuration
+        else if (inf_req_transfer)  fsm_dq_s = 2'd1;  // AC (combinational)
+        else if (fsm_cyc_cnt < 4)   fsm_dq_s = 2'd2;  // AC (registered)
+        else                        fsm_dq_s = 2'd3;  // write data
     end
 
 //    // DQ multiplexer select
@@ -267,14 +249,14 @@ module hyperram_phy #(
 //        fsm_dq_s <= 2'd0;  // configuration
 //    end else begin
 //        if (fsm_cycle == FSM_INIT)  fsm_dq_s <= 2'd0;  // configuration
-//        else if (phy_transfer)      fsm_dq_s <= 2'd1;  // AC (combinational)
-//        else if (fsm_cnt < 4)     fsm_dq_s <= 2'd2;  // AC (registered)
+//        else if (inf_req_transfer)      fsm_dq_s <= 2'd1;  // AC (combinational)
+//        else if (fsm_cyc_cnt < 4)     fsm_dq_s <= 2'd2;  // AC (registered)
 //        else                        fsm_dq_s <= 2'd3;  // write data
 //    end
 
     // SDR signals
 //    always_comb begin
-//        if (((fsm_cycle == FSM_INIT) & init_done) | ((fsm_cycle == FSM_IDLE) & phy_transfer)) begin
+//        if (((fsm_cycle == FSM_INIT) & init_done) | ((fsm_cycle == FSM_IDLE) & inf_req_transfer)) begin
 //            sdr_ck_e <= 1;      // this needs to be earlier 1 cycle to allow for phase shifted clk_ck
 //            sdr_cs_n <= 0;
 //            sdr_dq_t <= 0;
@@ -282,20 +264,21 @@ module hyperram_phy #(
 
     // FSM last
     always_comb
-    if (fsm_config) begin
-        fsm_last = fsm_cnt[1:0] == 2'd3;
+    if (fsm_cyc_config) begin
+        fsm_cyc_last = (fsm_cyc_cnt[1:0] == 2'd3);
     end else begin
-        fsm_last = fsm_extended ? (fsm_cnt == 2+INITIAL_LATENCY*2) : (fsm_cnt == 2+INITIAL_LATENCY);
+        fsm_cyc_last = fsm_cyc_extended ? (fsm_cyc_cnt == 2+INITIAL_LATENCY*2) : (fsm_cyc_cnt == 2+INITIAL_LATENCY);
     end
+
+    // FSM is active during a fsm_cycle and its start
+    assign fsm_active = cfg_pulse | inf_req_transfer | fsm_cycle & ~fsm_cyc_last;
 
     // SDR CK CS#
-    always_comb begin
-        sdr_ck_e   =   init_pulse | phy_transfer | fsm_cycle & ~fsm_last;
-        sdr_cs_n   = ~(init_pulse | phy_transfer | fsm_cycle & ~fsm_last);
-        sdr_dq_t   = ~(init_pulse | phy_transfer | fsm_cycle & ~fsm_last);
-    end
+    assign sdr_ck_e =   cfg_pulse | inf_req_transfer | fsm_cycle & ~fsm_cyc_last;
+    assign sdr_cs_n = ~(cfg_pulse | inf_req_transfer | fsm_cycle & ~fsm_cyc_last);
+    assign sdr_dq_t = ~(cfg_pulse | inf_req_transfer | fsm_cycle & ~fsm_cyc_last);
 
-//                if (fsm_extended ? (fsm_cnt == 1+INITIAL_LATENCY*2) : (fsm_cnt == 1+INITIAL_LATENCY)) begin
+//                if (fsm_cyc_extended ? (fsm_cyc_cnt == 1+INITIAL_LATENCY*2) : (fsm_cyc_cnt == 1+INITIAL_LATENCY)) begin
 //                sdr_dq_t <= 1'b0;
 //                sdr_rwds_t <= 1'b0;
 
@@ -304,45 +287,47 @@ module hyperram_phy #(
     if (rst) begin
         // FSM
         fsm_cycle        <= 1'b0;
-        fsm_config       <= 1'b0;
-        fsm_write        <= 1'b0;
-        fsm_read         <= 1'b0;
-        fsm_cnt          <= 0;
-        fsm_extended     <= 1'b0;
-        fsm_ac_reg       <= '0;
+        fsm_cyc_config   <= 1'b0;
+        fsm_req_read     <= 1'b0;
+        fsm_cyc_read     <= 1'b0;
+        fsm_cyc_cnt      <= 0;
+        fsm_cyc_extended <= 1'b0;
+        fsm_req_ac_reg   <= '0;
     end else begin
         // FSM counter
-        if (fsm_last)  fsm_cnt <= 'd0;
-        else           fsm_cnt <= fsm_cnt + fsm_cycle;
+        if (fsm_cyc_last)  fsm_cyc_cnt <= 'd0;
+        else               fsm_cyc_cnt <= fsm_cyc_cnt + fsm_cycle;
         // sample RWDS to see if additional latency is requested
-        if (fsm_cnt == 5) begin
-            fsm_extended <= sdr_rwds_i_n;
+        if (fsm_cyc_cnt == 5) begin
+            fsm_cyc_extended <= sdr_rwds_i_n;
         end
         // before read data becomes valid, copy ...
-        if (fsm_cnt == 8)  fsm_read <= ~fsm_write;
+        if (fsm_cyc_cnt == 8)  fsm_cyc_read <= fsm_req_read;
 
         // IDLE
         if (~fsm_cycle) begin
-            if (init_pulse | phy_transfer) begin
+            if (cfg_pulse | inf_req_transfer) begin
                 fsm_cycle  <= 1'b1;
-                fsm_config <= init_pulse;
+                if (cfg_pulse) begin
+                    fsm_cfg_index <= cfg_index;
+                end
+                fsm_cyc_config <= cfg_pulse;                
             end
-            if (phy_transfer) begin
-                fsm_write <= phy_req_read;
-                fsm_read  <= 1'b0;
-                fsm_ac_reg <= fsm_ac_cmb[31:0];
+            if (inf_req_transfer) begin
+                fsm_req_read   <= inf_req_read;
+                fsm_cyc_read   <= 1'b0;
+                fsm_req_ac_reg <= inf_req_ac_cmb[31:0];
             end
         end
         // CYCLE
         else begin
-            if (fsm_last) begin
-                fsm_cycle  <= 1'b0;
-                fsm_config <= 1'b0;
-                fsm_write  <= 1'b0;
-                fsm_read   <= 1'b0;
+            if (fsm_cyc_last) begin
+                fsm_cycle      <= 1'b0;
+                fsm_cyc_config <= 1'b0;
+                fsm_cyc_read   <= 1'b0;
             end
-            fsm_ac_reg[31:16] <= fsm_ac_reg[15:0];
-//            if (fsm_cnt == INITIAL_LATENCY) begin
+            fsm_req_ac_reg[31:16] <= fsm_req_ac_reg[15:0];
+//            if (fsm_cyc_cnt == INITIAL_LATENCY) begin
 //                sdr_dq_t <= 1'b1;
 //            end
         end
@@ -350,69 +335,24 @@ module hyperram_phy #(
 
     // delayed SDR clock
     // TODO: maybe driving this on the clock negative edge would make sense
-    always_ff @(posedge ~clk)
+//    always_ff @(posedge clk)
+    always_ff @(negedge clk)
     if (rst)  sdr_ck_e_dly <= 1'b0;
-    else        sdr_ck_e_dly <= sdr_ck_e;
+    else      sdr_ck_e_dly <= sdr_ck_e;
 
 ///////////////////////////////////////////////////////////////////////////////
 // system bus
 ///////////////////////////////////////////////////////////////////////////////
 
-    logic [7-1:0] phy_cntw_reg;
-    logic [7-0:0] phy_cntw_nxt;
-    logic         phy_cntw_end;
+    assign inf_req_ready = ~fsm_cycle;
 
-    // request handshake transfer
-    assign phy_transfer = phy_req_valid & phy_req_ready;
-
-    // write data counter
-    always_ff @(posedge clk, negedge rst)
-    if (rst) begin
-        phy_cntw_reg <= 7'd0;
-    end else begin
-        if (phy_transfer) begin
-            phy_cntw_reg <= phy_req_size;
-        end else if (~phy_cntw_end) begin
-            phy_cntw_reg <= phy_cntw_nxt[6:0];
-        end
-    end
-
-    assign phy_cntw_nxt = {1'b0, phy_cntw_reg} - 'd1;
-    assign phy_cntw_end = phy_cntw_nxt[7];
-
-    // write data FIFO write index
-    always_ff @(posedge clk, negedge rst)
-    if (rst) begin
-        fifo_idx_i <= 'd0;
-    end else begin
-        if (phy_cntw_end) begin
-            fifo_idx_i <= 'd0;
-        end else if (phy_transfer | ~phy_cntw_end) begin
-            fifo_idx_i <= fifo_idx_i + 'd1;
-        end
-    end
-
-    // FIFO input data write
-    always_ff @(posedge clk)
-    if ((phy_transfer & ~phy_req_read) | ~phy_cntw_end) begin
-        fifo_mem[fifo_idx_i] <= {phy_wdt_byte, phy_wdt_data};
-    end
-
-    // FIFO output data index
-    // TODO
-    assign fifo_idx_o = 'd0;
-
-    // FIFO output data read
-    // TODO: registered?
-    assign fifo_data = fifo_mem[fifo_idx_o];
+    assign inf_req_transfer = inf_req_valid & inf_req_ready;
 
     // system bus read data
-    assign phy_rdt_data = {sdr_dq_i_p, sdr_dq_i_n};
+    assign inf_rdt_data = {sdr_dq_i_p, sdr_dq_i_n};
 
     // system bus read data pulse
-    assign phy_pulse = fsm_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
-
-    assign phy_req_ready = ~fsm_cycle & init_done;
+    assign inf_rdt_strb = fsm_cyc_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM RESET# output
@@ -447,7 +387,9 @@ module hyperram_phy #(
     wire ddr_ck_n_o;  // IO output
 
     // Note: ck uses phase-shifted clock clk_ck
-    ODDR oddr_ck (
+    ODDR #(
+        .INIT (1'b0)
+    ) oddr_ck (
         .Q0  (ddr_ck_o),
         .Q1  (),
         .D0  (sdr_ck_e_dly),
@@ -456,7 +398,9 @@ module hyperram_phy #(
         .CLK (clk_ck)
     );
 
-    ODDR oddr_ck_n (
+    ODDR #(
+        .INIT (1'b1)
+    ) oddr_ck_n (
         .Q0  (ddr_ck_n_o),
         .Q1  (),
         .D0  (~sdr_ck_e_dly),
@@ -481,7 +425,9 @@ module hyperram_phy #(
 
     wire ddr_cs_n_o;  // IO output
 
-    ODDR oddr_cs_n (
+    ODDR #(
+        .INIT (1'b1)
+    ) oddr_cs_n (
         .Q0  (ddr_cs_n_o),
         .Q1  (),
         .D0  (sdr_cs_n),
@@ -504,7 +450,9 @@ module hyperram_phy #(
     wire ddr_rwds_i;  // IO input
     wire ddr_rwds_d;  // IO input delay
 
-    ODDR #(.TXCLK_POL (1'b1)) oddr_rwds (
+    ODDR #(
+        .TXCLK_POL (1'b1)
+    ) oddr_rwds (
         .Q0  (ddr_rwds_o),
         .Q1  (ddr_rwds_t),
         .D0  (sdr_rwds_o_p),

@@ -341,7 +341,7 @@ diff flash_contents.txt incrementing_lines.txt
 ## APPENDIX: Placement
 
 A discussion about where the user flash is connected to the grid
-can be found in this [Apicula issue]() discussion.
+can be found in this [Apicula issue](https://github.com/YosysHQ/apicula/issues/662) discussion.
 
 According to the Apicula project, the FLash is connected to the FPGA grid as follows:
 * Control (`XE`, `YE`, `SE`, `PROG`, `ERASE`, `NVSTR`) and address (`XADR[8:0]`, `YADR[5:0]`) inputs
@@ -366,6 +366,8 @@ To see the Flash signal timing,
 first build the `tangnano9k_flash_timing.gprj` Gowin IDE project,
 than run the timing annotated netlist simulation [simulate-timing-questa.sh](../../sim/flash/simulate-timing-questa.sh)
 and observe the resulting CSV waveforms.
+
+**NOTE:** Read data placment constraints have not been properly tested yet.
 
 ## References
 

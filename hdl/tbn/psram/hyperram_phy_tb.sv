@@ -5,7 +5,11 @@ module hyperram_phy_tb #(
 //  parameter  int    FREQUENCY            = 83_000_000,
     parameter  int    FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
     // HyperRAM configuration (parameter defaults are also HyperRAM device defaults)
+`ifdef IVERILOG
+    parameter         DRIVE_STRENGTH       = "34ohm",
+`else
     parameter  string DRIVE_STRENGTH       = "34ohm",
+`endif
     parameter  int    INITIAL_LATENCY      = 7,
     parameter  bit    FIXED_LATENCY_ENABLE = 1'b1,
     parameter  bit    HYBRID_BURST_ENABLE  = 1'b1,
@@ -18,40 +22,37 @@ module hyperram_phy_tb #(
     localparam int    BYTE_WIDTH           = DATA_WIDTH/8
 );
 
+    // write waveform file
+    initial
+    begin
+`ifdef IVERILOG
+        $dumpfile("hyperram_phy_tb.fst");
+        $dumpvars(0);
+`endif
+`ifdef QUESTA
+        $dumpfile("hyperram_phy_tb.vcd");
+        $dumpvars(0);
+`endif
+    end
+
 ///////////////////////////////////////////////////////////////////////////////
 // system signals
 ///////////////////////////////////////////////////////////////////////////////
 
     localparam realtime SYS_PERIOD = 1s / FREQUENCY;
 
-    logic        sys_clk;
-    logic        sys_clk_ck;
-    logic        sys_rst;
+    logic        sys_clk    = 1'b0;
+    logic        sys_clk_ck = 1'b1;
+    logic        sys_rst    = 1'b1;
+
+    // Gowin FPGA global set/reset (active low)
+    logic        gsr_rst_n  = 1'b1;
 
     // system clock
-    initial                sys_clk = 0;
     always #(SYS_PERIOD/2) sys_clk = ~sys_clk;
 
     // 90DEG phase delayed clock
-    assign #(SYS_PERIOD/4) sys_clk_ck = sys_clk;
-
-    // system reset
-    initial
-    begin
-        // power up state
-        sys_rst = 1;
-        // reset sequence (release)
-        repeat (16) @(posedge sys_clk);
-        sys_rst = 0;
-        repeat (16) @(posedge sys_clk);
-    end
-
-//    initial
-//    begin
-//        // Waveforms
-//        $dumpfile("wave.vcd");
-//        $dumpvars(0);
-//    end
+    always #(SYS_PERIOD/4) sys_clk_ck = sys_clk;
 
 ///////////////////////////////////////////////////////////////////////////////
 // control interface
@@ -73,11 +74,11 @@ module hyperram_phy_tb #(
     initial
     begin
         // power up state
-        ctl_rst = 0;
-        // reset sequence (release)
-        repeat (16) @(posedge ctl_clk);
         ctl_rst = 1;
-        repeat (16) @(posedge ctl_clk);
+        // reset sequence (release)
+        repeat(16) @(posedge ctl_clk);
+        ctl_rst = 0;
+        repeat(16) @(posedge ctl_clk);
     end
 
     // initialization to idle
@@ -95,47 +96,69 @@ module hyperram_phy_tb #(
         ctl_data  <= data;
         @(posedge ctl_clk);
         ctl_valid <= 1'b0;
+        ctl_addr  <= 'x;
+        ctl_data  <= 'x;
     endtask: ctl_cycle
+
+///////////////////////////////////////////////////////////////////////////////
+// configuration write request/status
+///////////////////////////////////////////////////////////////////////////////
+
+    logic          cfg_valid;  // handshake valid (indicates the start of the configuration sequence)
+    logic          cfg_ready;  // handshake ready (indicates the end of the configuration sequence)
+    logic  [2-1:0] cfg_index;  // sequence index inside configuration memory 0~3)
+
+    // initialization to idle
+    initial begin
+        cfg_valid = 1'b0;
+    end
+
+    // configuration interface task
+    task cfg_cycle (
+        input logic [2-1:0] index
+    );
+        cfg_valid <= 1'b1;
+        cfg_index <= index;
+        do
+            @(posedge sys_clk);
+        while (~(cfg_valid & cfg_ready));
+        cfg_valid <= 1'b0;
+        cfg_index <= 'x;
+    endtask: cfg_cycle
 
 ///////////////////////////////////////////////////////////////////////////////
 // PHY bus
 ///////////////////////////////////////////////////////////////////////////////
 
     // PHY interface: request
-    logic                  phy_req_valid;
-    logic                  phy_req_type ;
-    logic                  phy_req_read ;
-    logic [SIZE_WIDTH-1:0] phy_req_size ;
-    logic [ADDR_WIDTH-1:0] phy_req_addr ;
-    logic                  phy_req_ready;
+    logic                  inf_req_valid;
+    logic                  inf_req_ready;
+    logic                  inf_req_brst ;
+    logic                  inf_req_read ;
+    logic [SIZE_WIDTH-1:0] inf_req_size ;
+    logic [ADDR_WIDTH-1:0] inf_req_addr ;
     // memory PHY interface: write data
-    logic [BYTE_WIDTH-1:0] phy_wdt_byte ;
-    logic [DATA_WIDTH-1:0] phy_wdt_data ;
-    logic                  phy_wdt_valid;
-    logic                  phy_wdt_ready;
+    logic                  inf_wdt_valid;
+    logic                  inf_wdt_ready;
+    logic                  inf_wdt_last ;
+    logic [BYTE_WIDTH-1:0] inf_wdt_byte ;
+    logic [DATA_WIDTH-1:0] inf_wdt_data ;
     // memory PHY interface: read data
-    logic [DATA_WIDTH-1:0] phy_rdt_data ;
-    logic                  phy_rdt_strb ;
-    logic                  phy_rdt_pause;
-
-//    logic          phy_valid;
-//    logic          phy_read ;
-//    logic  [7-1:0] phy_size ;
-//    logic [22-1:0] phy_addr ;
-//    logic  [2-1:0] phy_bytee;
-//    logic [16-1:0] phy_dataw;
-//    logic [16-1:0] phy_datar;
-//    logic          phy_ready;
+    logic                  inf_rdt_pause;
+    logic                  inf_rdt_strb ;
+    logic                  inf_rdt_last ;
+    logic [DATA_WIDTH-1:0] inf_rdt_data ;
 
     // initialization to idle
     initial begin
-        phy_req_valid = 1'b0;
-        phy_wdt_valid = 1'b0;
-        phy_rdt_pause = 1'b0;
+        inf_req_valid = 1'b0;
+        inf_wdt_valid = 1'b0;
+        inf_rdt_pause = 1'b0;
     end
 
     // control interface task (read/write)
     task phy_cycle (
+        input  logic          brst ,
         input  logic          read ,
         input  logic  [7-1:0] size ,
         input  logic [22-1:0] addr ,
@@ -143,34 +166,67 @@ module hyperram_phy_tb #(
         input  logic [16-1:0] dataw,
         output logic [16-1:0] datar
     );
-        // start cycle
-        phy_req_valid <= 1'b1;
-        phy_req_read  <= read;
-        phy_req_size  <= size;
-        phy_req_addr  <= addr;
+        // start request
+        inf_req_valid <= 1'b1;
+        inf_req_brst  <= brst;
+        inf_req_read  <= read;
+        inf_req_size  <= size;
+        inf_req_addr  <= addr;
         // write data and enable
-        phy_wdt_byte  <= bytew;
-        phy_wdt_data  <= dataw;
+        inf_wdt_byte  <= bytew;
+        inf_wdt_data  <= dataw;
         // wait for handshake
         do
             @(posedge sys_clk);
-        while (~(phy_req_valid & phy_req_ready));
-        phy_req_valid <= 1'b0;
+        while (~(inf_req_valid & inf_req_ready));
+        // end request
+        inf_req_valid <= 1'b0;
+        inf_req_brst  <= 'x;
+        inf_req_read  <= 'x;
+        inf_req_size  <= 'x;
+        inf_req_addr  <= 'x;
         // read data
-        datar <= phy_rdt_data;
+        datar <= inf_rdt_data;
     endtask: phy_cycle
 
 ///////////////////////////////////////////////////////////////////////////////
 // test sequence
 ///////////////////////////////////////////////////////////////////////////////
 
+    localparam realtime CONFIGURATION_TIME = 150us;
+
     initial begin
+        // local signals
         logic [16-1:0] data;
-        wait (~sys_rst);
-        @(posedge sys_clk);
-        //        read, size,     address, bytew,    dataw, datar
-        phy_cycle(1'b0, 7'd0, 22'h00_0000, 2'b11, 16'ha5f0, data);
-        phy_cycle(1'b1, 7'd0, 22'h00_0000, 2'bxx, 16'hxxxx, data);
+
+        // system reset
+        gsr_rst_n = 1'b0;
+        // reset sequence (release)
+        repeat(8) @(posedge sys_clk);
+        gsr_rst_n = 1'b1;
+        repeat(16) @(posedge sys_clk);
+        sys_rst = 1'b0;
+        repeat(16) @(posedge sys_clk);
+
+        // HyperRAM configuration register write request
+        #(CONFIGURATION_TIME);
+        repeat(2) @(posedge sys_clk);
+        cfg_cycle(0);
+        cfg_cycle(1);
+        repeat(2) @(posedge sys_clk);
+
+        // write/read access sequence
+        repeat(8) @(posedge sys_clk);
+        //        brst, read, size,     address, bytew,    dataw, datar
+        phy_cycle(1'b0, 1'b0, 7'd0, 22'h00_0000, 2'b11, 16'ha5f0, data);
+        phy_cycle(1'b0, 1'b1, 7'd0, 22'h00_0000, 2'bxx, 16'hxxxx, data);
+    end
+
+    // timeout
+    initial begin
+        #(CONFIGURATION_TIME);
+        repeat(100) @(posedge sys_clk);
+        $finish();
     end
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -185,8 +241,8 @@ module hyperram_phy_tb #(
     wire [8-1:0] psram_dq;
     wire         psram_reset_n;
 
-    // Gowin global reset (active low)
-    GSR GSR (1'b1);
+    // Gowin global set/reset (active low)
+    GSR GSR (gsr_rst_n);
 
     hyperram_phy #(
         // controller configuration
@@ -213,23 +269,28 @@ module hyperram_phy_tb #(
         .clk             (sys_clk),
         .clk_ck          (sys_clk_ck),
         .rst             (sys_rst),
-        .init_done       (),
+        // configuration write request/status
+        .cfg_valid       (cfg_valid),
+        .cfg_ready       (cfg_ready),
+        .cfg_index       (cfg_index),
         // PHY interface: request
-        .phy_req_valid   (phy_req_valid),
-        .phy_req_type    (phy_req_type ),
-        .phy_req_read    (phy_req_read ),
-        .phy_req_size    (phy_req_size ),
-        .phy_req_addr    (phy_req_addr ),
-        .phy_req_ready   (phy_req_ready),
+        .inf_req_valid   (inf_req_valid),
+        .inf_req_ready   (inf_req_ready),
+        .inf_req_brst    (inf_req_brst ),
+        .inf_req_read    (inf_req_read ),
+        .inf_req_size    (inf_req_size ),
+        .inf_req_addr    (inf_req_addr ),
         // memory PHY interface: write data
-        .phy_wdt_byte    (phy_wdt_byte ),
-        .phy_wdt_data    (phy_wdt_data ),
-        .phy_wdt_valid   (phy_wdt_valid),
-        .phy_wdt_ready   (phy_wdt_ready),
+        .inf_wdt_valid   (inf_wdt_valid),
+        .inf_wdt_ready   (inf_wdt_ready),
+        .inf_wdt_last    (inf_wdt_last ),
+        .inf_wdt_byte    (inf_wdt_byte ),
+        .inf_wdt_data    (inf_wdt_data ),
         // memory PHY interface: read data
-        .phy_rdt_data    (phy_rdt_data ),
-        .phy_rdt_strb    (phy_rdt_strb ),
-        .phy_rdt_pause   (phy_rdt_pause),
+        .inf_rdt_strb    (inf_rdt_strb ),
+        .inf_rdt_pause   (inf_rdt_pause),
+        .inf_rdt_last    (inf_rdt_last ),
+        .inf_rdt_data    (inf_rdt_data ),
         // HyperRAM
         .O_psram_reset_n (psram_reset_n),
         .O_psram_ck      (psram_ck     ),
@@ -245,17 +306,29 @@ module hyperram_phy_tb #(
 
 /*
     W955D8MKY psram (
-        .resetb (psram_reset_n[0]),
-        .clk    (psram_ck     [0]),
-        .clk_n  (psram_ck_n   [0]),
-        .ceb    (psram_cs_n   [0]),
-        .adq    (psram_dq   [7:0]),
-        .rwds   (psram_rwds   [0]),
+        .resetb (psram_reset_n),
+        .clk    (psram_ck     ),
+        .clk_n  (psram_ck_n   ),
+        .ceb    (psram_cs_n   ),
+        .adq    (psram_dq     ),
+        .rwds   (psram_rwds   ),
         .VCC    (1'b1),
         .VSS    (1'b0)
     );
 */
 
+    w955d8mbya_die #(
+        .DIE (0)
+    ) psram (
+        .ck      (psram_ck     ),
+        .ck_n    (psram_ck_n   ),
+        .cs_n    (psram_cs_n   ),
+        .reset_n (psram_reset_n),
+        .dq      (psram_dq     ),
+        .rwds    (psram_rwds   )
+    );
+
+/*
     s27kl0642 psram (
 	    .DQ7      (psram_dq[7]),
 	    .DQ6      (psram_dq[6]),
@@ -271,5 +344,6 @@ module hyperram_phy_tb #(
 	    .CKn      (psram_ck_n   ),
 	    .RESETNeg (psram_reset_n)
     );
+*/
 
 endmodule: hyperram_phy_tb

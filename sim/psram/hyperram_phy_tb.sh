@@ -5,8 +5,10 @@ qrun -suppress 14408 -suppress 16154 -voptargs=+acc \
 -qwavedb=+memory \
 -defineall S27KS0642DPBHI \
 -wlf hyperram_phy_tb.wlf \
-/home/$USER/VLSI/Gowin_V1.9.12.04_linux/IDE/simlib/gw1n/prim_sim.v \
-../hdl/rtl/hyperram_phy.sv \
-../hdl/tbn/s27kl0642.v \
-../hdl/tbn/hyperram_phy_tb.sv \
+/opt/Gowin/Gowin_V1.9.12.04_linux/IDE/simlib/gw1n/prim_sim.v \
+../../hdl/rtl/psram/hyperram_phy.sv \
+../../hdl/tbn/psram/w955d8mbya_die.sv \
+../../hdl/tbn/psram/hyperram_phy_tb.sv \
 -do hyperram_phy_tb.do
+
+#../../hdl/tbn/psram/s27kl0642.v \
