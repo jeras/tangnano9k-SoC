@@ -10,7 +10,7 @@ module hyperram_phy_tb #(
 `else
     parameter  string DRIVE_STRENGTH       = "34ohm",
 `endif
-    parameter  int    INITIAL_LATENCY      = 7,
+    parameter  int    INITIAL_LATENCY      = 4, 
     parameter  bit    FIXED_LATENCY_ENABLE = 1'b1,
     parameter  bit    HYBRID_BURST_ENABLE  = 1'b1,
     parameter  int    BURST_LENGTH         = 32,
@@ -42,8 +42,8 @@ module hyperram_phy_tb #(
     localparam realtime SYS_PERIOD = 1s / FREQUENCY;
 
     logic        sys_clk    = 1'b0;
-    logic        sys_clk_ck = 1'b1;
     logic        sys_rst    = 1'b1;
+    logic        sys_clk_ck;
 
     // Gowin FPGA global set/reset (active low)
     logic        gsr_rst_n  = 1'b1;
@@ -52,7 +52,7 @@ module hyperram_phy_tb #(
     always #(SYS_PERIOD/2) sys_clk = ~sys_clk;
 
     // 90DEG phase delayed clock
-    always #(SYS_PERIOD/4) sys_clk_ck = sys_clk;
+    assign #(SYS_PERIOD/4) sys_clk_ck = sys_clk;
 
 ///////////////////////////////////////////////////////////////////////////////
 // control interface
@@ -119,8 +119,7 @@ module hyperram_phy_tb #(
     );
         cfg_valid <= 1'b1;
         cfg_index <= index;
-        do
-            @(posedge sys_clk);
+        do  @(posedge sys_clk);
         while (~(cfg_valid & cfg_ready));
         cfg_valid <= 1'b0;
         cfg_index <= 'x;
@@ -162,9 +161,9 @@ module hyperram_phy_tb #(
         input  logic          read ,
         input  logic  [7-1:0] size ,
         input  logic [22-1:0] addr ,
-        input  logic  [2-1:0] bytew,
-        input  logic [16-1:0] dataw,
-        output logic [16-1:0] datar
+        input  logic  [2-1:0] bytew [],
+        input  logic [16-1:0] dataw [],
+        output logic [16-1:0] datar []
     );
         // start request
         inf_req_valid <= 1'b1;
@@ -172,12 +171,8 @@ module hyperram_phy_tb #(
         inf_req_read  <= read;
         inf_req_size  <= size;
         inf_req_addr  <= addr;
-        // write data and enable
-        inf_wdt_byte  <= bytew;
-        inf_wdt_data  <= dataw;
         // wait for handshake
-        do
-            @(posedge sys_clk);
+        do  @(posedge sys_clk);
         while (~(inf_req_valid & inf_req_ready));
         // end request
         inf_req_valid <= 1'b0;
@@ -185,8 +180,33 @@ module hyperram_phy_tb #(
         inf_req_read  <= 'x;
         inf_req_size  <= 'x;
         inf_req_addr  <= 'x;
-        // read data
-        datar <= inf_rdt_data;
+        // data transfer
+        if (read) begin
+            // read sequence
+            inf_rdt_pause <= 1'b0;
+            for (int unsigned i=0; size; i++) begin
+                // wait for read data strobe
+                do  @(posedge sys_clk);
+                while (~inf_rdt_strb);
+                datar[i] = inf_rdt_data;
+            end
+            inf_rdt_pause <= 1'bx; 
+        end else begin
+            // write sequence
+            for (int unsigned i=0; i<dataw.size(); i++) begin
+                inf_wdt_valid <= 1'b1;
+                inf_wdt_last  <= (i == dataw.size()-1);
+                inf_wdt_byte  <= bytew[i];
+                inf_wdt_data  <= dataw[i];
+                // wait for write data ready
+                do  @(posedge sys_clk);
+                while (~(inf_wdt_valid & inf_wdt_ready));
+            end
+            inf_wdt_valid <= 1'b1;
+            inf_wdt_last  <= 'x;
+            inf_wdt_byte  <= 'x;
+            inf_wdt_data  <= 'x;
+        end        
     endtask: phy_cycle
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -197,7 +217,10 @@ module hyperram_phy_tb #(
 
     initial begin
         // local signals
-        logic [16-1:0] data;
+        int unsigned   size;
+        logic  [2-1:0] bytew [];
+        logic [16-1:0] dataw [];
+        logic [16-1:0] datar [];
 
         // system reset
         gsr_rst_n = 1'b0;
@@ -216,10 +239,16 @@ module hyperram_phy_tb #(
         repeat(2) @(posedge sys_clk);
 
         // write/read access sequence
-        repeat(8) @(posedge sys_clk);
-        //        brst, read, size,     address, bytew,    dataw, datar
-        phy_cycle(1'b0, 1'b0, 7'd0, 22'h00_0000, 2'b11, 16'ha5f0, data);
-        phy_cycle(1'b0, 1'b1, 7'd0, 22'h00_0000, 2'bxx, 16'hxxxx, data);
+        repeat(16) @(posedge sys_clk);
+        size = 8;
+        bytew = new[size];
+        dataw = new[size];
+        datar = new[size];
+        bytew = '{2'b11, 2'b11, 2'b11, 2'b11, 2'b11, 2'b11, 2'b11, 2'b11};
+        dataw = '{16'h0100, 16'h0302, 16'h0504, 16'h0706, 16'h0908, 16'h0b0a, 16'h0d0c, 16'h0f0e};
+        //        brst, read, size-1,     address, bytew, dataw, datar
+        phy_cycle(1'b0, 1'b0, size-1, 22'h01_2345, bytew, dataw, datar);
+//        phy_cycle(1'b0, 1'b1, size-1, 22'h01_2345, bytew, dataw, datar);
     end
 
     // timeout
