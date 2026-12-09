@@ -7,8 +7,9 @@ qrun -suppress 14408 -suppress 16154 -voptargs=+acc \
 -wlf hyperram_phy_tb.wlf \
 /opt/Gowin/Gowin_V1.9.12.04_linux/IDE/simlib/gw1n/prim_sim.v \
 ../../hdl/rtl/psram/hyperram_phy.sv \
-../../hdl/tbn/psram/w955d8mbya_die.sv \
+../../hdl/tbn/psram/s27kl0642.v \
 ../../hdl/tbn/psram/hyperram_phy_tb.sv \
--do hyperram_phy_tb.do
+-do hyperram_phy_tb-rtl-questa.do
 
 #../../hdl/tbn/psram/s27kl0642.v \
+#../../hdl/tbn/psram/w955d8mbya_die.sv \

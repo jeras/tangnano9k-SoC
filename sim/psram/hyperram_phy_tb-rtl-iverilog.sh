@@ -7,7 +7,10 @@ iverilog -g2023 -DIVERILOG \
 -s ${TOP} \
 -l /opt/Gowin/Gowin_V1.9.12.04_linux/IDE/simlib/gw1n/prim_sim.v \
 ../../hdl/rtl/psram/hyperram_phy.sv \
-../../hdl/tbn/psram/w955d8mbya_die.sv \
+../../hdl/tbn/psram/s27kl0642.v \
 ../../hdl/tbn/psram/hyperram_phy_tb.sv \
 
 vvp ${TOP}
+
+#../../hdl/tbn/psram/s27kl0642.v \
+#../../hdl/tbn/psram/w955d8mbya_die.sv \

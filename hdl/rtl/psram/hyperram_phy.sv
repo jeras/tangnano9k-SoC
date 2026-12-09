@@ -151,13 +151,17 @@ module hyperram_phy #(
 ///////////////////////////////////////////////////////////////////////////////
 
     // timing that depends on clock frequency
-    localparam int unsigned FSM_SDR_RWR_LENGTH = 2;
-    localparam int unsigned FSM_SDR_RWR_WIDTH = $clog2(FSM_SDR_RWR_LENGTH);
+    localparam int unsigned T_RWR_LENGTH = 2;
+    localparam int unsigned T_RWR_WIDTH = $clog2(T_RWR_LENGTH);
+
+    // counter for (AC sequence + latency)      AC
+    localparam int unsigned AC_LAT_CNT_LENGTH = 3 + 2*INITIAL_LATENCY;
+    localparam int unsigned AC_LAT_CNT_WIDTH = $clog2(AC_LAT_CNT_LENGTH);
 
     //
-    logic                         fsm_sdr_cycle;  // active CS cycle
-    logic                         fsm_sdr_idle;   // idle again after some clock periods
-    logic [FSM_SDR_RWR_WIDTH-1:0] fsm_sdr_rwr_cnt;
+    logic                   fsm_sdr_cycle;  // active CS cycle
+    logic                   fsm_sdr_idle;   // idle again after some clock periods
+    logic [T_RWR_WIDTH-1:0] fsm_sdr_rwr_cnt;
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM configuration/status interface
@@ -233,9 +237,12 @@ module hyperram_phy #(
     logic          fsm_dat_ac   ;
     logic          fsm_dat_read ;
     logic          fsm_dat_write;
-    logic  [8-1:0] fsm_dat_cnt  ;  // cycle counter
-    logic  [8-1:0] fsm_rdt_cnt  ;  // cycle counter
-    logic          fsm_dat_last ;
+    logic                        fsm_lat_cycle;  // latency cycle
+    logic [AC_LAT_CNT_WIDTH-1:0] fsm_lat_cnt  ;  // latency counter
+    logic                        fsm_lat_last ;  // latency last
+    logic  [8-1:0] fsm_rdt_cnt  ;  // read data counter
+    logic  [8-0:0] fsm_rdt_next ;  // read data counter next
+    logic          fsm_rdt_last ;  // read data counter last
     logic          fsm_dat_rwds ;
     logic          fsm_dat_extended;
 
@@ -251,13 +258,13 @@ module hyperram_phy #(
         fsm_dat_ac       <= 1'b0;
         fsm_dat_read     <= 1'b0;
         fsm_dat_write    <= 1'b0;
-        fsm_dat_cnt      <= 0;
+        fsm_lat_cnt      <= 0;
         fsm_rdt_cnt      <= 0;
         fsm_dat_extended <= 1'b0;
         fsm_req_ac_reg   <= '0;
     end else begin
         // sample RWDS to see if additional latency is requested
-        if (fsm_dat_cnt == 6)  fsm_dat_extended <= fsm_dat_rwds;
+        if (fsm_lat_cnt == 6)  fsm_dat_extended <= fsm_dat_rwds;
 
         // IDLE
         if (~fsm_dat_cycle) begin
@@ -265,68 +272,84 @@ module hyperram_phy #(
                 // start cycle
                 fsm_dat_cycle  <= 1'b1;
                 fsm_dat_ac     <= 1'b1;
-                fsm_dat_cnt    <=  'd1;
+                fsm_lat_cycle  <= 1'b1;
+                fsm_lat_cnt    <=  'd1;
                 // copy values from interface request
                 fsm_req_read   <= inf_req_read;
                 fsm_req_ac_reg <= inf_req_ac_cmb[31:0];
+                if (inf_req_read) begin
+                    fsm_rdt_cnt    <= inf_req_size;                    
+                end
             end
         end
         // CYCLE
         else begin
-            fsm_dat_cnt <= fsm_dat_cnt + fsm_dat_cycle;
-            if (fsm_dat_cnt == 2)  fsm_dat_ac <= 1'b0;
-
-            if (fsm_req_read) begin
-//                if (fsm_rdt_cnt)
+            if (fsm_lat_last) begin
+                fsm_lat_cycle <= 1'b0;
+                fsm_lat_cnt <= 0;
             end else begin
-                
+                fsm_lat_cnt <= fsm_lat_cnt + fsm_lat_cycle;
             end
 
+            if (fsm_lat_cnt == 2)  fsm_dat_ac <= 1'b0;
+
             // before read data becomes valid, copy ...
-            if (fsm_dat_last) begin
-                fsm_dat_read  <=  fsm_req_read;
+            if (fsm_lat_last) begin
                 fsm_dat_write <= ~fsm_req_read;
-            end else
-            if (inf_wdt_last) begin
-                fsm_dat_cycle <= 1'b0;
-                fsm_dat_write <= 1'b0;
+                fsm_dat_read  <=  fsm_req_read;
+            end else begin
+                if (fsm_dat_write & inf_wdt_last) begin
+                    fsm_dat_write <= 1'b0;
+                end
+                if (fsm_dat_read  & fsm_rdt_last) begin
+                    fsm_dat_read  <= 1'b0;
+                end
+                if (fsm_req_read) begin
+                    if (fsm_rdt_last) begin
+                        fsm_dat_cycle <= 1'b0;
+                    end
+                end else begin
+                    if (inf_wdt_last) begin
+                        fsm_dat_cycle <= 1'b0;
+                    end
+                end
+                fsm_rdt_cnt <= fsm_rdt_next;
             end
 
             fsm_req_ac_reg[31:16] <= fsm_req_ac_reg[15:0];
-//            if (fsm_dat_cnt == INITIAL_LATENCY) begin
-//                sdr_dq_t <= 1'b1;
-//            end
         end
     end
 
-    // AC field range:   [47]        , [46], [45]        , [44:16]           , [15:3]  , [2:0]
-    // AC field name:    R/W#        , AS  , burst type  , address           , reserved, address
-    assign inf_req_ac_cmb = {inf_req_read, 1'b0, inf_req_brst, inf_req_addr[31:3], 13'b0   , inf_req_addr[2:0]};
+    logic fsm_lat_last1;
+    logic fsm_lat_last2;
 
-    logic fsm_sdr_lat_1x;
-    logic fsm_sdr_lat_2x;
-
-    assign fsm_sdr_lat_1x = (fsm_dat_cnt == 1+INITIAL_LATENCY*1);
-    assign fsm_sdr_lat_2x = (fsm_dat_cnt == 1+INITIAL_LATENCY*2);
+    assign fsm_lat_last1 = (fsm_lat_cnt == 1+INITIAL_LATENCY*1);
+    assign fsm_lat_last2 = (fsm_lat_cnt == 1+INITIAL_LATENCY*2);
 
     // FSM last
     generate
     if (INITIAL_LATENCY == 4) begin
         always_comb
         begin
-            fsm_dat_last = fsm_dat_extended ? fsm_sdr_lat_2x
-                                            : fsm_sdr_lat_1x & ~fsm_dat_rwds;
-        end        
+            fsm_lat_last = ~fsm_dat_rwds     & fsm_lat_last1
+                         |  fsm_dat_extended & fsm_lat_last2;
+        end
     end else begin
         always_comb
         begin
-            fsm_dat_last = fsm_dat_extended ? fsm_sdr_lat_2x
-                                            : fsm_sdr_lat_1x;
+            fsm_lat_last = ~fsm_dat_extended & fsm_lat_last1
+                         |  fsm_dat_extended & fsm_lat_last2;
         end
     end
     endgenerate
 
+    assign fsm_rdt_next = {1'b0, fsm_rdt_cnt} - fsm_dat_read;
+    assign fsm_rdt_last = fsm_rdt_next[8];
 
+
+    // AC field range:   [47]        , [46], [45]        , [44:16]           , [15:3]  , [2:0]
+    // AC field name:    R/W#        , AS  , burst type  , address           , reserved, address
+    assign inf_req_ac_cmb = {inf_req_read, 1'b0, inf_req_brst, inf_req_addr[31:3], 13'b0   , inf_req_addr[2:0]};
 
 ///////////////////////////////////////////////////////////////////////////////
 // SDR (single data rate) FSM (handling clock frequency dependant timing)
@@ -337,7 +360,7 @@ module hyperram_phy #(
         fsm_sdr_rwr_cnt <= '0;
     end else begin
         if (fsm_sdr_cycle) begin
-            fsm_sdr_rwr_cnt <= FSM_SDR_RWR_LENGTH-1;
+            fsm_sdr_rwr_cnt <= T_RWR_LENGTH-1;
         end else if (~fsm_sdr_idle) begin
             fsm_sdr_rwr_cnt <= fsm_sdr_rwr_cnt - 'd1;
         end
@@ -373,8 +396,8 @@ module hyperram_phy #(
     wire  [8-1:0] sdr_dq_i_n;
 
     // RWDS
-    assign sdr_rwds_o_p = inf_wdt_byte[0] & fsm_dat_write;
-    assign sdr_rwds_o_n = inf_wdt_byte[1] & fsm_dat_write;
+    assign sdr_rwds_o_p = ~inf_wdt_byte[0] & fsm_dat_write;
+    assign sdr_rwds_o_n = ~inf_wdt_byte[1] & fsm_dat_write;
 
     assign fsm_dat_rwds = sdr_rwds_i_n;
 
@@ -399,7 +422,7 @@ module hyperram_phy #(
     assign sdr_ck_e   =  fsm_sdr_cycle;
     assign sdr_cs_n   = ~fsm_sdr_cycle;
     assign sdr_dq_t   = ~(fsm_cfg_cycle | inf_req_transfer | fsm_dat_ac | fsm_dat_write);
-    assign sdr_rwds_t = ~(fsm_dat_last | fsm_dat_write);
+    assign sdr_rwds_t = ~(~fsm_req_read & fsm_lat_last | fsm_dat_write);
 
 //    // delayed
 //    logic         sdr_dq_t_dly;
@@ -418,7 +441,7 @@ module hyperram_phy #(
 // system bus
 ///////////////////////////////////////////////////////////////////////////////
 
-    assign inf_req_ready = ~fsm_dat_cycle;
+    assign inf_req_ready = ~fsm_dat_cycle & fsm_sdr_idle;
 
     assign inf_req_transfer = inf_req_valid & inf_req_ready;
 

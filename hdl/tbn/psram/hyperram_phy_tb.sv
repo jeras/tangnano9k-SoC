@@ -247,14 +247,15 @@ module hyperram_phy_tb #(
         bytew = '{2'b11, 2'b11, 2'b11, 2'b11, 2'b11, 2'b11, 2'b11, 2'b11};
         dataw = '{16'h0100, 16'h0302, 16'h0504, 16'h0706, 16'h0908, 16'h0b0a, 16'h0d0c, 16'h0f0e};
         //        brst, read, size-1,     address, bytew, dataw, datar
-        phy_cycle(1'b0, 1'b0, size-1, 22'h01_2345, bytew, dataw, datar);
-//        phy_cycle(1'b0, 1'b1, size-1, 22'h01_2345, bytew, dataw, datar);
+        phy_cycle(1'b0, 1'b0, size-1, 22'h00_3210, bytew, dataw, datar);
+        repeat(16) @(posedge sys_clk);
+        phy_cycle(1'b0, 1'b1, size-1, 22'h00_3210, bytew, dataw, datar);
     end
 
     // timeout
     initial begin
         #(CONFIGURATION_TIME);
-        repeat(100) @(posedge sys_clk);
+        repeat(150) @(posedge sys_clk);
         $finish();
     end
 
@@ -346,6 +347,7 @@ module hyperram_phy_tb #(
     );
 */
 
+/*
     w955d8mbya_die #(
         .DIE (0)
     ) psram (
@@ -356,8 +358,8 @@ module hyperram_phy_tb #(
         .dq      (psram_dq     ),
         .rwds    (psram_rwds   )
     );
+*/
 
-/*
     s27kl0642 psram (
 	    .DQ7      (psram_dq[7]),
 	    .DQ6      (psram_dq[6]),
@@ -373,6 +375,5 @@ module hyperram_phy_tb #(
 	    .CKn      (psram_ck_n   ),
 	    .RESETNeg (psram_reset_n)
     );
-*/
 
 endmodule: hyperram_phy_tb
