@@ -37,7 +37,6 @@ module hyperram_phy #(
     input  logic          [8-1:0] ctl_data ,  // write data
     // system clock/reset
     input  logic                  clk,        // SDR clock
-    input  logic                  clk_ck,     // phase-shifted clock for driving CK/CK#
     input  logic                  rst,        // SDR reset
     // configuration write request/status
     input  logic                  cfg_valid,  // handshake valid (indicates the start of the configuration sequence)
@@ -162,6 +161,72 @@ module hyperram_phy #(
     logic                   fsm_sdr_cycle;  // active CS cycle
     logic                   fsm_sdr_idle;   // idle again after some clock periods
     logic [T_RWR_WIDTH-1:0] fsm_sdr_rwr_cnt;
+
+///////////////////////////////////////////////////////////////////////////////
+// clock DLL
+///////////////////////////////////////////////////////////////////////////////
+
+    // DLL signals
+    logic [7:0] dll_step    ;
+    logic       dll_lock    ;
+    logic       dll_updncntl;
+    logic       dll_stop    ;
+
+    // DLLDLY signals
+    logic [7:0] dlldly_step  ;
+    logic       dlldly_dir   ;
+    logic       dlldly_loadn ;
+    logic       dlldly_move  ;
+    logic       dlldly_flag  ;
+    logic       dlldly_clkout;
+
+    // DLL continuously outputs the measured number of steps
+    // NOTE: performing the measurement once and than
+    //       latching the output and stopping the measurement
+    //       might reduce power and affect stability
+    assign dll_updncntl = 1'b0;  // step number output latch enable (active low)
+    assign dll_stop     = 1'b0;
+
+    // DLL measures the number of ~25ps steps needed for a 90DEG phase shift
+    DLL #(
+        .SCAL_EN   ("false"),  // 90DEG phase shift
+        .DIV_SEL   (1'b0)      // 1'b0, normal lock mode; 1'b1, fast lock mode
+    ) dll (
+        .STEP     (dll_step    ),
+        .LOCK     (dll_lock    ),
+        .UPDNCNTL (dll_updncntl),
+        .STOP     (dll_stop    ),
+        .CLKIN    (clk),
+        .RESET    (rst)
+    );
+
+    // use the STEP number from DLL to drive DLLDLY
+    assign dlldly_step  = dll_step;
+
+    // DLLDLY does not dynamically adjust the delay (phase shift)
+    assign dlldly_loadn = 1'b0;
+    assign dlldly_move  = 1'b0;
+    assign dlldly_dir   = 1'b0;
+
+    // DLLDLY applies the number of delay steps to the clock output
+    DLLDLY #(
+        .DLL_INSEL (1'b1),
+        .DLY_SIGN  (1'b0),
+        .DLY_ADJ   (0)
+    ) dlldly (
+        .CLKOUT  (dlldly_clkout),
+        .FLAG    (dlldly_flag  ),
+        .DLLSTEP (dlldly_step  ),
+        .LOADN   (dlldly_loadn ),
+        .MOVE    (dlldly_move  ),
+        .DIR     (dlldly_dir   ),
+        .CLKIN   (clk)
+    );
+
+    // phase-shifted clock for driving CK/CK#
+    logic clk_ck;
+
+    assign clk_ck = dlldly_clkout;
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM configuration/status interface

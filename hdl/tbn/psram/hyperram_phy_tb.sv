@@ -43,16 +43,12 @@ module hyperram_phy_tb #(
 
     logic        sys_clk    = 1'b0;
     logic        sys_rst    = 1'b1;
-    logic        sys_clk_ck;
 
     // Gowin FPGA global set/reset (active low)
     logic        gsr_rst_n  = 1'b1;
 
     // system clock
     always #(SYS_PERIOD/2) sys_clk = ~sys_clk;
-
-    // 90DEG phase delayed clock
-    assign #(SYS_PERIOD/4) sys_clk_ck = sys_clk;
 
 ///////////////////////////////////////////////////////////////////////////////
 // control interface
@@ -231,6 +227,10 @@ module hyperram_phy_tb #(
         sys_rst = 1'b0;
         repeat(16) @(posedge sys_clk);
 
+        // wait for DLL lock
+        repeat(33_600) @(posedge sys_clk);  // DIV_SEL=1'b0, normal lock mode
+//        repeat( 2_100) @(posedge sys_clk);  // DIV_SEL=1'b1, fast lock mode
+
         // HyperRAM configuration register write request
         #(CONFIGURATION_TIME);
         repeat(2) @(posedge sys_clk);
@@ -250,10 +250,14 @@ module hyperram_phy_tb #(
         phy_cycle(1'b0, 1'b0, size-1, 22'h00_3210, bytew, dataw, datar);
         repeat(16) @(posedge sys_clk);
         phy_cycle(1'b0, 1'b1, size-1, 22'h00_3210, bytew, dataw, datar);
+        repeat(16) @(posedge sys_clk);
+        $finish();
     end
 
     // timeout
     initial begin
+        repeat(33_600) @(posedge sys_clk);  // DIV_SEL=1'b0, normal lock mode
+//        repeat( 2_100) @(posedge sys_clk);  // DIV_SEL=1'b1, fast lock mode
         #(CONFIGURATION_TIME);
         repeat(150) @(posedge sys_clk);
         $finish();
@@ -297,7 +301,6 @@ module hyperram_phy_tb #(
         .ctl_data        (8'hxx),
         // system clock/reset
         .clk             (sys_clk),
-        .clk_ck          (sys_clk_ck),
         .rst             (sys_rst),
         // configuration write request/status
         .cfg_valid       (cfg_valid),
