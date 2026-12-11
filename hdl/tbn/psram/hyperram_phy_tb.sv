@@ -57,8 +57,10 @@ module hyperram_phy_tb #(
     logic          ctl_clk  ;  // clock (independent from system bus clock)
     logic          ctl_rst  ;  // reset (independent from system bus reset)
     logic          ctl_valid;  // handshake valid (the interface is always ready)
-    logic  [4-1:0] ctl_addr ;  // write address
-    logic  [8-1:0] ctl_data ;  // write data
+    logic          ctl_write;  // write enable
+    logic  [6-1:0] ctl_addr ;  // write address
+    logic  [8-1:0] ctl_wdata;  // write data
+    logic  [8-1:0] ctl_rdata;  // read data
 
     localparam realtime CTL_PERIOD = 100ns;  // 10MHz
 
@@ -84,16 +86,24 @@ module hyperram_phy_tb #(
 
     // control interface task (write only)
     task ctl_cycle (
-        input logic [4-1:0] addr,
-        input logic [8-1:0] data
+        input  logic         write,
+        input  logic [6-1:0] addr ,
+        input  logic [8-1:0] wdata,
+        output logic [8-1:0] rdata
     );
+        // start cycle
         ctl_valid <= 1'b1;
-        ctl_addr  <= addr;
-        ctl_data  <= data;
+        ctl_write <= write;
+        ctl_addr  <= addr ;
+        ctl_wdata <= wdata;
         @(posedge ctl_clk);
+        // sample read data
+        rdata <= ctl_rdata;
+        // return to idle
         ctl_valid <= 1'b0;
+        ctl_write <= 1'bx;
         ctl_addr  <= 'x;
-        ctl_data  <= 'x;
+        ctl_wdata <= 'x;
     endtask: ctl_cycle
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -294,11 +304,13 @@ module hyperram_phy_tb #(
         .DATA_WIDTH           (DATA_WIDTH)
     ) phy (
         // control interface (independent from system bus clock/reset)
-        .ctl_clk         (1'b0),
-        .ctl_rst         (1'b0),
-        .ctl_valid       (1'b0),
-        .ctl_addr        (4'hx),
-        .ctl_data        (8'hxx),
+        .ctl_clk         (ctl_clk  ),
+        .ctl_rst         (ctl_rst  ),
+        .ctl_valid       (ctl_valid),
+        .ctl_write       (ctl_write),
+        .ctl_addr        (ctl_addr ),
+        .ctl_wdata       (ctl_wdata),
+        .ctl_rdata       (ctl_rdata),
         // system clock/reset
         .clk             (sys_clk),
         .rst             (sys_rst),

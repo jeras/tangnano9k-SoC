@@ -33,8 +33,10 @@ module hyperram_phy #(
     input  logic                  ctl_clk,    // clock (independent from system bus clock)
     input  logic                  ctl_rst,    // reset (independent from system bus reset)
     input  logic                  ctl_valid,  // handshake valid (the interface is always ready)
-    input  logic          [4-1:0] ctl_addr ,  // write address
-    input  logic          [8-1:0] ctl_data ,  // write data
+    input  logic                  ctl_write,  // write enable
+    input  logic      [1+4+1-1:0] ctl_addr ,  // address
+    input  logic          [8-1:0] ctl_wdata,  // write data
+    output logic          [8-1:0] ctl_rdata,  // read data
     // system clock/reset
     input  logic                  clk,        // SDR clock
     input  logic                  rst,        // SDR reset
@@ -129,22 +131,6 @@ module hyperram_phy #(
     // distributed refresh interval
     localparam [04:02] CR1_DISTRIBUTED = 2'b01;  // 4us (default)
 
-    // configuration sequence memory
-    // TODO: check the burst type bit, Infinieon seems to have preferences
-    logic [16-1:0] cfg_mem [0:16-1] = '{
-        // Configuration Register 0 Write
-        {2'd0, 2'd0}: {8'h60, 8'h00},  // CA[47:32]
-        {2'd0, 2'd1}: {8'h01, 8'h00},  // CA[31:16]
-        {2'd0, 2'd2}: {8'h00, 8'h00},  // CA[15:00]
-        {2'd0, 2'd3}: {CR0_DEEP_PD, CR0_DRIVE, CR0_RESERVED, CR0_LATENCY, CR0_FIXED, CR0_HYBRID, CR0_BURST},
-        // Configuration Register 1 Write
-        {2'd1, 2'd0}: {8'h60, 8'h00},  // CA[47:32]
-        {2'd1, 2'd1}: {8'h01, 8'h00},  // CA[31:16]
-        {2'd1, 2'd2}: {8'h00, 8'h01},  // CA[15:00]
-        {2'd1, 2'd3}: {CR1_RESERVED, CR1_CLOCK, CR1_SLEEP, CR1_PARTIAL, CR1_DISTRIBUTED},
-        default: '0
-    };
-
 ///////////////////////////////////////////////////////////////////////////////
 // timing parameters/signals
 ///////////////////////////////////////////////////////////////////////////////
@@ -161,6 +147,85 @@ module hyperram_phy #(
     logic                   fsm_sdr_cycle;  // active CS cycle
     logic                   fsm_sdr_idle;   // idle again after some clock periods
     logic [T_RWR_WIDTH-1:0] fsm_sdr_rwr_cnt;
+
+///////////////////////////////////////////////////////////////////////////////
+// HyperRAM configuration/status interface
+///////////////////////////////////////////////////////////////////////////////
+
+// | address    | type | pwr/rst      | description |
+// |------------|------|--------------|-------------|
+// | 7'h00:7h07 |  RW  | CR0 seq.     | Configuration sequence 0 (intended for HyperRAM configuration register 0 write). |
+// | 7'h08:7h0f |  RW  | CR0 seq.     | Configuration sequence 0 (intended for HyperRAM configuration register 1 write). |
+// | 7'h10:7h17 |  RW  | undefined    | Configuration sequence 0 (intended for HyperRAM entering power conservation modes). |
+// | 7'h18:7h1f |  RW  | undefined    | Configuration sequence 0 (intended for reading HyperRAM configuration registers). |
+// | 7'h20      |  RW  | 8'b????_0000 | HyperRAM device Reset/CS register; [1:0] reset (active low), [3:2] CS (active high). |
+// | 7'h21      |  RW  | 8'b????_???? | Configuration read/write request; [7:6] sequence index, [5:4] instance enable/status, [5] instance select, [4] start/status. |
+// | 7'h22      |  RW  | 8'b????_???? | CK DLL steps. |
+// | 7'h23      |  RW  | 8'b????_???? | Delay register. |
+// | 7'h40:6h5f |  RW  |              | Configuration register read RWDS. | 
+// | 7'h60:6h7f |  RW  |              | Configuration register read DQ. | 
+
+
+    // configuration sequence memory (only default for configuration register 0/1 are initialized on power-up)
+    // TODO: check the burst type bit, Infineon seems to have preferences
+    logic [16-1:0] cfg_mem [0:16-1] = '{
+        // Configuration Register 0 Write
+        {2'd0, 2'd0}: {8'h60, 8'h00},  // CA[47:32]
+        {2'd0, 2'd1}: {8'h01, 8'h00},  // CA[31:16]
+        {2'd0, 2'd2}: {8'h00, 8'h00},  // CA[15:00]
+        {2'd0, 2'd3}: {CR0_DEEP_PD, CR0_DRIVE, CR0_RESERVED, CR0_LATENCY, CR0_FIXED, CR0_HYBRID, CR0_BURST},
+        // Configuration Register 1 Write
+        {2'd1, 2'd0}: {8'h60, 8'h00},  // CA[47:32]
+        {2'd1, 2'd1}: {8'h01, 8'h00},  // CA[31:16]
+        {2'd1, 2'd2}: {8'h00, 8'h01},  // CA[15:00]
+        {2'd1, 2'd3}: {CR1_RESERVED, CR1_CLOCK, CR1_SLEEP, CR1_PARTIAL, CR1_DISTRIBUTED},
+        default: '0
+    };
+
+    // NOTE: according to the Verilog simulation models, the delay type selection SDTAP
+    //       also acts as an active low reset for the delay (reset to C_STATIC_DLY parameter)
+
+    // NOTE: according to the Verilog simulation models, the delay flag DF
+    //       indicates whether the current delay is saturated
+    //       at zero (if SETN==1) or max 127 (if SETN==0)
+
+    // IODELAY signals
+    logic       cfg_df_rwds;  // an output flag that represents under-flow or overflow in dynamic delay adjustment
+    logic [7:0] cfg_df_dq;
+    logic       cfg_sdtap;  // delay type selection (0: loads the static delay, 1: uses the dynamic delay)
+    logic       cfg_value;  // a falling edge on VALUE performs a dynamic increment/decrement
+    logic       cfg_setn;   // sets the direction of dynamic delay adjustment (0: Increases delay, 1: Decreases delay)
+
+    // configuration interface write access
+    always_ff @(posedge ctl_clk)
+    if (ctl_valid) begin
+        if (ctl_addr[6] == 1'b0) begin
+            // write to configuration memory (big endian)
+            if (ctl_write) begin
+                if (ctl_addr[0]) cfg_mem[ctl_addr[5-1:1]][07:00] <= ctl_wdata;
+                else             cfg_mem[ctl_addr[5-1:1]][15:08] <= ctl_wdata;
+            end
+        end else begin
+            
+        end
+    end
+
+    // configuration interface read access
+    always_comb begin
+        if (ctl_addr[6] == 1'b0) begin
+            // read from configuration memory
+            if (ctl_addr[0]) ctl_rdata = cfg_mem[ctl_addr[5-1:1]][07:00];
+            else             ctl_rdata = cfg_mem[ctl_addr[5-1:1]][15:08];
+        end else begin
+            
+        end
+    end
+    
+
+    // TODO: state machine for delay adjustment, since the signals are not synchronous, no CDC is required
+    assign cfg_sdtap = 1'b0;  // static delay is used
+    assign cfg_value = 1'b0;
+    assign cfg_setn  = 1'b0;
 
 ///////////////////////////////////////////////////////////////////////////////
 // clock DLL
@@ -227,17 +292,6 @@ module hyperram_phy #(
     logic clk_ck;
 
     assign clk_ck = dlldly_clkout;
-
-///////////////////////////////////////////////////////////////////////////////
-// HyperRAM configuration/status interface
-///////////////////////////////////////////////////////////////////////////////
-
-    // write to configuration memory (big endian)
-    always_ff @(posedge ctl_clk)
-    if (ctl_valid) begin
-        if (ctl_addr[0]) cfg_mem[ctl_addr][07:00] <= ctl_data;
-        else             cfg_mem[ctl_addr][15:08] <= ctl_data;
-    end
 
 ///////////////////////////////////////////////////////////////////////////////
 // configuration write request/status FSM
@@ -637,11 +691,11 @@ module hyperram_phy #(
         .C_STATIC_DLY (0)
     ) idelay_rwds (
         .DO    (ddr_rwds_d),
-        .DF    (),
+        .DF    (cfg_df_rwds),
         .DI    (ddr_rwds_i),
-        .SDTAP (1'b0),
-        .VALUE (1'b0),
-        .SETN  (1'b0)
+        .SDTAP (cfg_sdtap),
+        .VALUE (cfg_value),
+        .SETN  (cfg_setn)
     );
 
     // Tristate DDR input
@@ -688,11 +742,11 @@ module hyperram_phy #(
             .C_STATIC_DLY (0)
         ) idelay_dq (
             .DO    (ddr_dq_d [i]),
-            .DF    (),
+            .DF    (cfg_df_dq[i]),
             .DI    (ddr_dq_i [i]),
-            .SDTAP (1'b0),
-            .VALUE (1'b0),
-            .SETN  (1'b0)
+            .SDTAP (cfg_sdtap),
+            .VALUE (cfg_value),
+            .SETN  (cfg_setn)
         );
 
         IDDR iddr_dq (
