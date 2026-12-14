@@ -192,24 +192,25 @@ module hyperram_phy #(
     // IODELAY signals
     logic [CHANNELS-1:0][8-1:0] ctl_dly_df_dq;
     logic [CHANNELS-1:0]        ctl_dly_df_rwds;  // an output flag that represents under-flow or overflow in dynamic delay adjustment
-    logic                       ctl_dly_sdtap;  // delay type selection (0: loads the static delay, 1: uses the dynamic delay)
-    logic                       ctl_dly_value;  // a falling edge on VALUE performs a dynamic increment/decrement
-    logic                       ctl_dly_setn;   // sets the direction of dynamic delay adjustment (0: Increases delay, 1: Decreases delay)
+    logic                       ctl_dly_sdtap;    // delay type selection (0: loads the static delay, 1: uses the dynamic delay)
+    logic                       ctl_dly_value;    // a falling edge on VALUE performs a dynamic increment/decrement
+    logic                       ctl_dly_setn;     // sets the direction of dynamic delay adjustment (0: Increases delay, 1: Decreases delay)
 
     // HyperRAM device reset_n (active low)
     logic [CHANNELS-1:0]        ctl_dev_reset_n;
 
     // configuration write/read request/response
-    logic [CHANNELS-1:0]        ctl_cfg_ena;    // request enable
-    logic               [2-1:0] ctl_cfg_index;  // request table index
+    logic [CHANNELS-1:0]        ctl_cfg_read;     // request read enable
+    logic [CHANNELS-1:0]        ctl_cfg_select;   // request enable
+    logic               [2-1:0] ctl_cfg_index;    // request table index
 
     // configuration write/read request/response CDC (clock domain crossing)
     logic ctl_req_tgl;
     logic ctl_req_tgl0;
     logic ctl_req_tgl1;
     logic ctl_req_tgl2;
-    logic ctl_req_start;
 
+    logic ctl_rsp_tgl;
     logic ctl_rsp_tgl0;
     logic ctl_rsp_tgl1;
     logic ctl_rsp_busy;
@@ -277,9 +278,11 @@ module hyperram_phy #(
             end
             // CTL_STS_CFG_IDN (control/status registers for access to configuration/identification registers)
             5'b1_??11: begin
-                ctl_req_tgl <= ctl_req_tgl ^ ctl_wdata[6];
-                ctl_cfg_ena[1]     <= ctl_wdata[    5];
-                ctl_cfg_ena[0]     <= ctl_wdata[    4];
+                ctl_req_tgl <= ctl_req_tgl ^ ctl_wdata[8];
+                ctl_cfg_read  [1] <= ctl_wdata[    7];
+                ctl_cfg_read  [0] <= ctl_wdata[    6];
+                ctl_cfg_select [1] <= ctl_wdata[    5];
+                ctl_cfg_select [0] <= ctl_wdata[    4];
                 ctl_cfg_index      <= ctl_wdata[ 3: 2];
                 ctl_dev_reset_n[1] <= ctl_wdata[    1];
                 ctl_dev_reset_n[0] <= ctl_wdata[    0];
@@ -326,10 +329,12 @@ module hyperram_phy #(
             // CTL_STS_CFG_IDN (control/status registers for access to configuration/identification registers)
             5'b1_??11: begin
                 ctl_rdata[   16] = '0;
-                ctl_rdata[15: 7] = '0;
-                ctl_rdata[    6] = ctl_rsp_busy;
-                ctl_rdata[    5] = ctl_cfg_ena[1];
-                ctl_rdata[    4] = ctl_cfg_ena[0];
+                ctl_rdata[15: 9] = '0;
+                ctl_rdata[    8] = ctl_rsp_busy;
+                ctl_rdata[    7] = ctl_cfg_read  [1];
+                ctl_rdata[    6] = ctl_cfg_read  [0];
+                ctl_rdata[    5] = ctl_cfg_select [1];
+                ctl_rdata[    4] = ctl_cfg_select [0];
                 ctl_rdata[ 3: 2] = ctl_cfg_index;
                 ctl_rdata[    1] = ctl_dev_reset_n[1];
                 ctl_rdata[    0] = ctl_dev_reset_n[0];
@@ -341,20 +346,6 @@ module hyperram_phy #(
             end
         endcase
     end
-
-    assign ctl_rsp_busy = ctl_req_tgl ^ ctl_rsp_tgl1;
-
-///////////////////////////////////////////////////////////////////////////////
-// configuration write request/status FSM
-///////////////////////////////////////////////////////////////////////////////
-
-    logic          fsm_cfg_cycle;
-    logic          fsm_cfg_last;
-    logic  [2-1:0] fsm_cfg_cnt;       // cycle counter
-    logic          fsm_cfg_tgl;
-
-    // FSM configuration signals
-    logic [16-1:0] fsm_cfg_dq;
 
     // CDC from configuration domain to interface domain
     always_ff @(posedge clk, posedge rst)
@@ -368,37 +359,54 @@ module hyperram_phy #(
         ctl_req_tgl2 <= ctl_req_tgl1;
     end
 
-    assign ctl_req_start = ctl_req_tgl1 ^ ctl_req_tgl2;
-
     // CDC from interface domain to control domain
     always_ff @(posedge ctl_clk, posedge ctl_rst)
     if (rst) begin
         ctl_rsp_tgl0 <= 1'b0;
         ctl_rsp_tgl1 <= 1'b0;
     end else begin
-        ctl_rsp_tgl0 <= fsm_cfg_tgl;
+        ctl_rsp_tgl0 <= ctl_rsp_tgl;
         ctl_rsp_tgl1 <= ctl_rsp_tgl0;
+    end
+
+    assign ctl_rsp_busy = ctl_req_tgl ^ ctl_rsp_tgl1;
+
+///////////////////////////////////////////////////////////////////////////////
+// configuration write request/status FSM
+///////////////////////////////////////////////////////////////////////////////
+
+    logic [CHANNELS-1:0]        fsm_cfg_start;
+    logic [CHANNELS-1:0]        fsm_cfg_cycle;
+    logic                       fsm_cfg_last;
+    logic               [2-1:0] fsm_cfg_cnt;       // cycle counter
+
+    // FSM configuration signals
+    logic [16-1:0] fsm_cfg_dq;
+
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_cfg_start <= '0;
+    end else begin
+        fsm_cfg_start <= ctl_cfg_select & {CHANNELS{ctl_req_tgl1 ^ ctl_req_tgl2}};
     end
 
     // configuration FSM
     always_ff @(posedge clk)
     if (rst) begin
-        fsm_cfg_cycle <= 1'b0;
+        fsm_cfg_cycle <= '0;
         fsm_cfg_cnt   <= 2'd0;
-        fsm_cfg_tgl   <= 1'b0;
+        ctl_rsp_tgl   <= 1'b0;
     end else begin
         // IDLE
         if (~fsm_cfg_cycle) begin
-            if (ctl_req_start) begin
-                fsm_cfg_cycle <= 1'b1;
-            end
+            fsm_cfg_cycle <= fsm_cfg_start;
         end
         // CYCLE
         else begin
             fsm_cfg_cnt <= fsm_cfg_cnt + 2'd1;
             if (fsm_cfg_last) begin
-                fsm_cfg_cycle <= 1'b0;
-                fsm_cfg_tgl   <= ~fsm_cfg_tgl;
+                fsm_cfg_cycle <= '0;
+                ctl_rsp_tgl   <= ~ctl_rsp_tgl;
             end
         end
     end
@@ -616,7 +624,7 @@ module hyperram_phy #(
     end
 
     // FSM is active during a fsm_dat_cycle and its start
-    assign fsm_sdr_cycle = ctl_req_start | inf_req_transfer | fsm_dat_cycle;
+    assign fsm_sdr_cycle = fsm_cfg_start[chn] | fsm_cfg_cycle[chn] | inf_req_transfer | fsm_dat_cycle;
 
     assign fsm_sdr_idle = ~|fsm_sdr_rwr_cnt;
 
@@ -661,16 +669,16 @@ module hyperram_phy #(
 
     // DQ multiplexer select
     always_comb begin
-        if      (fsm_cfg_cycle)     sdr_mux_dq_s = 2'd0;  // configuration
-        else if (inf_req_transfer)  sdr_mux_dq_s = 2'd1;  // AC (combinational)
-        else if (fsm_dat_ac)        sdr_mux_dq_s = 2'd2;  // AC (registered)
-        else                        sdr_mux_dq_s = 2'd3;  // write data
+        if      (fsm_cfg_cycle[chn])  sdr_mux_dq_s = 2'd0;  // configuration
+        else if (inf_req_transfer)    sdr_mux_dq_s = 2'd1;  // AC (combinational)
+        else if (fsm_dat_ac)          sdr_mux_dq_s = 2'd2;  // AC (registered)
+        else                          sdr_mux_dq_s = 2'd3;  // write data
     end
 
     // SDR: CK CS# DQ RWDS
     assign sdr_ck_e   =  fsm_sdr_cycle;
     assign sdr_cs_n   = ~fsm_sdr_cycle;
-    assign sdr_dq_t   = ~(fsm_cfg_cycle | inf_req_transfer | fsm_dat_ac | fsm_dat_write);
+    assign sdr_dq_t   = ~(fsm_cfg_cycle[chn] | inf_req_transfer | fsm_dat_ac | fsm_dat_write);
     assign sdr_rwds_t = ~(~fsm_req_read & fsm_lat_last | fsm_dat_write);
 
 //    // delayed

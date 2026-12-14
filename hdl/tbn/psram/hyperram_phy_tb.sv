@@ -224,7 +224,7 @@ module hyperram_phy_tb #(
         repeat(16) @(posedge ctl_clk);
 
         // release reset on both PHY instances
-        ctl_cycle(1'b1, CTL_STS_CFG_IDN, 16'h0000_0003, tmp_cfg_rdata);
+        ctl_cycle(1'b1, CTL_STS_CFG_IDN, 16'h0003, tmp_cfg_rdata);
 
         // wait for DLL lock
         do  ctl_cycle(1'b0, CTL_STS_DLL, 'x, tmp_cfg_rdata);
@@ -243,14 +243,14 @@ module hyperram_phy_tb #(
         tmp_cfg_wdata[ 1: 0] = 2'b11;  // both devices out of reset
         tmp_cfg_wdata[ 3: 2] = 2'b00;  // configuration table index 0 (write CR0)
         tmp_cfg_wdata[ 5: 4] = 2'b11;  // configure both devices simultaneously
-        tmp_cfg_wdata[    6] = 1'b1 ;  // request configuration sequence
+        tmp_cfg_wdata[    8] = 1'b1 ;  // request configuration sequence
         ctl_cycle(1'b1, CTL_STS_CFG_IDN, tmp_cfg_wdata, tmp_cfg_rdata);
         do  ctl_cycle(1'b0, CTL_STS_CFG_IDN, 'x, tmp_cfg_rdata);
-        while (tmp_cfg_rdata[6]);      // poll for sequence to end
+        while (tmp_cfg_rdata[8]);      // poll for sequence to end
         tmp_cfg_wdata[ 3: 2] = 2'b01;  // configuration table index 0 (write CR1)
         ctl_cycle(1'b1, CTL_STS_CFG_IDN, tmp_cfg_wdata, tmp_cfg_rdata);
         do  ctl_cycle(1'b0, CTL_STS_CFG_IDN, 'x, tmp_cfg_rdata);
-        while (tmp_cfg_rdata[6]);      // poll for sequence to end
+        while (tmp_cfg_rdata[8]);      // poll for sequence to end
         repeat(2) @(posedge sys_clk);
 
         // write/read access sequence
