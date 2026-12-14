@@ -11,7 +11,7 @@ module hyperram_phy_tb #(
 `else
     parameter  string DRIVE_STRENGTH       = "34ohm",
 `endif
-    parameter  int    INITIAL_LATENCY      = 4, 
+    parameter  int    INITIAL_LATENCY      = 4,
     parameter  bit    FIXED_LATENCY_ENABLE = 1'b1,
     parameter  bit    HYBRID_BURST_ENABLE  = 1'b1,
     parameter  int    BURST_LENGTH         = 32,
@@ -60,9 +60,9 @@ module hyperram_phy_tb #(
     logic          ctl_valid;  // handshake valid
     logic          ctl_ready;  // handshake ready (the interface is always ready)
     logic          ctl_write;  // write enable
-    logic  [5-1:0] ctl_addr ;  // write address
+    logic  [6-1:0] ctl_addr ;  // write address
     logic [16-1:0] ctl_wdata;  // write data
-    logic [17-1:0] ctl_rdata;  // read data
+    logic [16-1:0] ctl_rdata;  // read data
 
     localparam realtime CTL_PERIOD = 100ns;  // 10MHz
 
@@ -79,9 +79,9 @@ module hyperram_phy_tb #(
     // control interface task (write only)
     task ctl_cycle (
         input  logic          write,
-        input  logic  [5-1:0] addr ,
+        input  logic  [6-1:0] addr ,
         input  logic [16-1:0] wdata,
-        output logic [17-1:0] rdata
+        output logic [16-1:0] rdata
     );
         // start cycle
         ctl_valid <= 1'b1;
@@ -102,10 +102,10 @@ module hyperram_phy_tb #(
     endtask: ctl_cycle
 
     // control interface register addresses
-    localparam bit [5-1:0] CTL_STS_DLL     = 5'b1_0000;  // DLL control/status register
-    localparam bit [5-1:0] STS_DLY_DQ      = 5'b1_0001;  // IODELAY status register for DQ
-    localparam bit [5-1:0] CTL_STS_DLY     = 5'b1_0010;  // IODELAY control/status register
-    localparam bit [5-1:0] CTL_STS_CFG_IDN = 5'b1_0011;  // control/status registers for access to configuration/identification registers
+    localparam bit [6-1:0] CTL_STS_DLL     = 6'b10_0000;  // DLL control/status register
+    localparam bit [6-1:0] STS_DLY_DQ      = 6'b10_0001;  // IODELAY status register for DQ
+    localparam bit [6-1:0] CTL_STS_DLY     = 6'b10_0010;  // IODELAY control/status register
+    localparam bit [6-1:0] CTL_STS_CFG_IDN = 6'b10_0011;  // control/status registers for access to configuration/identification registers
 
 ///////////////////////////////////////////////////////////////////////////////
 // PHY bus
@@ -158,7 +158,7 @@ module hyperram_phy_tb #(
         inf_req_addr [chn] <= addr;
         // wait for handshake
         do  @(posedge sys_clk);
-        while (~(inf_req_valid & inf_req_ready));
+        while (~(inf_req_valid[chn] & inf_req_ready[chn]));
         // end request
         inf_req_valid[chn] <= 1'b0;
         inf_req_brst [chn] <= 'x;
@@ -175,7 +175,7 @@ module hyperram_phy_tb #(
                 while (~inf_rdt_strb [chn]);
                 datar[i] = inf_rdt_data [chn];
             end
-            inf_rdt_pause [chn] <= 1'bx; 
+            inf_rdt_pause [chn] <= 1'bx;
         end else begin
             // write sequence
             for (int unsigned i=0; i<dataw.size(); i++) begin
@@ -191,7 +191,7 @@ module hyperram_phy_tb #(
             inf_wdt_last [chn] <= 'x;
             inf_wdt_byte [chn] <= 'x;
             inf_wdt_data [chn] <= 'x;
-        end        
+        end
     endtask: phy_cycle
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -203,7 +203,7 @@ module hyperram_phy_tb #(
     initial begin: test
         // local configuration signals
         logic [16-1:0] tmp_cfg_wdata;
-        logic [17-1:0] tmp_cfg_rdata;
+        logic [16-1:0] tmp_cfg_rdata;
 
         // local interface signals signals
         int unsigned   size;
@@ -224,6 +224,7 @@ module hyperram_phy_tb #(
         repeat(16) @(posedge ctl_clk);
 
         // release reset on both PHY instances
+        @(posedge ctl_clk);
         ctl_cycle(1'b1, CTL_STS_CFG_IDN, 16'h0003, tmp_cfg_rdata);
 
         // wait for DLL lock
@@ -238,7 +239,7 @@ module hyperram_phy_tb #(
 
         // HyperRAM configuration register write
         #(CONFIGURATION_TIME);
-        repeat(2) @(posedge sys_clk);
+        repeat(2) @(posedge ctl_clk);
         tmp_cfg_wdata = '0;
         tmp_cfg_wdata[ 1: 0] = 2'b11;  // both devices out of reset
         tmp_cfg_wdata[ 3: 2] = 2'b00;  // configuration table index 0 (write CR0)
@@ -251,7 +252,7 @@ module hyperram_phy_tb #(
         ctl_cycle(1'b1, CTL_STS_CFG_IDN, tmp_cfg_wdata, tmp_cfg_rdata);
         do  ctl_cycle(1'b0, CTL_STS_CFG_IDN, 'x, tmp_cfg_rdata);
         while (tmp_cfg_rdata[8]);      // poll for sequence to end
-        repeat(2) @(posedge sys_clk);
+        repeat(2) @(posedge ctl_clk);
 
         // write/read access sequence
         repeat(16) @(posedge sys_clk);
@@ -263,7 +264,7 @@ module hyperram_phy_tb #(
         dataw = '{16'h0100, 16'h0302, 16'h0504, 16'h0706, 16'h0908, 16'h0b0a, 16'h0d0c, 16'h0f0e};
         //      chn, brst, read, size-1,     address, bytew, dataw, datar
         phy_cycle(0, 1'b0, 1'b0, size-1, 22'h00_3210, bytew, dataw, datar);
-        repeat(16) @(posedge sys_clk);
+//        repeat(16) @(posedge sys_clk);
         phy_cycle(0, 1'b0, 1'b1, size-1, 22'h00_3210, bytew, dataw, datar);
         repeat(16) @(posedge sys_clk);
         $finish();
@@ -274,7 +275,7 @@ module hyperram_phy_tb #(
         repeat(33_600) @(posedge sys_clk);  // DIV_SEL=1'b0, normal lock mode
 //        repeat( 2_100) @(posedge sys_clk);  // DIV_SEL=1'b1, fast lock mode
         #(CONFIGURATION_TIME);
-        repeat(150) @(posedge sys_clk);
+        repeat(300) @(posedge sys_clk);
         $finish();
     end: timeout
 
@@ -354,7 +355,7 @@ module hyperram_phy_tb #(
 
     generate
     for (genvar chn=0; chn<CHANNELS; chn++) begin
-        
+
 /*
         W955D8MKY psram (
             .resetb (psram_reset_n[chn]),
@@ -399,5 +400,5 @@ module hyperram_phy_tb #(
 
     end
     endgenerate
-    
+
 endmodule: hyperram_phy_tb

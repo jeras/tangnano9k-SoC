@@ -24,7 +24,7 @@ module hyperram_phy #(
     parameter  int    BURST_LENGTH         = 32,
     parameter  bit    MASTER_CLOCK_TYPE    = 1'b1,
     // PYH interface parameters
-    parameter  int    SIZE_WIDTH           = $clog2(BURST_LENGTH),  // can be larger
+    parameter  int    SIZE_WIDTH           = $clog2(BURST_LENGTH),  // can be larger (max 4us at 85°C, 1us at 105°C
     parameter  int    ADDR_WIDTH           = 32,
     parameter  int    DATA_WIDTH           = 16,
     localparam int    BYTE_WIDTH           = DATA_WIDTH/8
@@ -36,9 +36,9 @@ module hyperram_phy #(
     input  logic          ctl_valid,  // handshake valid
     output logic          ctl_ready,  // handshake ready (the interface is always ready)
     input  logic          ctl_write,  // write enable
-    input  logic  [5-1:0] ctl_addr ,  // address
+    input  logic  [6-1:0] ctl_addr ,  // address
     input  logic [16-1:0] ctl_wdata,  // write data
-    output logic [17-1:0] ctl_rdata,  // read data
+    output logic [16-1:0] ctl_rdata,  // read data
 
     // system clock/reset
     input  logic                                clk,            // SDR clock
@@ -166,7 +166,7 @@ module hyperram_phy #(
     };
 
     // configuration response sequence memory
-    logic [16-1:0] cfg_rsp_mem [0:16-1];
+    logic [2+16-1:0] cfg_rsp_mem [0:16-1];
 
     // DLL signals
     logic               [8-1:0] ctl_dll_step    ;
@@ -249,12 +249,12 @@ module hyperram_phy #(
     end else if (ctl_transfer & ctl_write) begin
         unique casez (ctl_addr)
             // write to configuration request memory (big endian)
-            5'b0_????: begin
+            6'b00_????: begin
                 // TODO: memory should not be in a an always block with reset
                 cfg_req_mem[ctl_addr[3:0]] <= ctl_wdata;
             end
             // CTL_STS_DLL (DLL control/status register)
-            5'b1_??00: begin
+            6'b10_??00: begin
 //              ctl_dlldly_flag    <= ctl_wdata[   14];
                 ctl_dlldly_move    <= ctl_wdata[   13];
                 ctl_dlldly_loadn   <= ctl_wdata[   12];
@@ -265,22 +265,22 @@ module hyperram_phy #(
 //              ctl_dll_step       <= ctl_wdata[ 7: 0];
             end
             // STS_DLY_DQ (IODELAY status register for DQ)
-            5'b1_??01: begin
+            6'b10_??01: begin
 //              ctl_dly_df_dq[1]   <= ctl_wdata[15: 8];
 //              ctl_dly_df_dq[0]   <= ctl_wdata[ 7: 0];
             end
             // CTL_STS_DLY (IODELAY control/status register)
-            5'b1_??10: begin
+            6'b10_??10: begin
                 ctl_dly_setn       <= ctl_wdata[  4];
                 ctl_dly_value      <= ctl_wdata[  3];
                 ctl_dly_sdtap      <= ctl_wdata[  2];
 //              ctl_dly_df_rwds    <= ctl_wdata[1:0];
             end
             // CTL_STS_CFG_IDN (control/status registers for access to configuration/identification registers)
-            5'b1_??11: begin
+            6'b10_??11: begin
                 ctl_req_tgl <= ctl_req_tgl ^ ctl_wdata[8];
-                ctl_cfg_read  [1] <= ctl_wdata[    7];
-                ctl_cfg_read  [0] <= ctl_wdata[    6];
+                ctl_cfg_read   [1] <= ctl_wdata[    7];
+                ctl_cfg_read   [0] <= ctl_wdata[    6];
                 ctl_cfg_select [1] <= ctl_wdata[    5];
                 ctl_cfg_select [0] <= ctl_wdata[    4];
                 ctl_cfg_index      <= ctl_wdata[ 3: 2];
@@ -296,12 +296,14 @@ module hyperram_phy #(
     always_comb begin
         unique casez (ctl_addr)
             // read from configuration response memory (big endian)
-            5'b0_????: begin
-                ctl_rdata = {1'b0, cfg_rsp_mem[ctl_addr[3:0]]};
+            6'b00_????: begin
+                ctl_rdata = {cfg_rsp_mem[ctl_addr[3:0]][15: 0]};
+            end
+            6'b01_????: begin
+                ctl_rdata = {14'b0000_00, cfg_rsp_mem[ctl_addr[3:0]][17:16]};
             end
             // CFG_STS_DLL (DLL control status register)
-            5'b1_??00: begin
-                ctl_rdata[   16] = '0;
+            6'b10_??00: begin
                 ctl_rdata[   15] = '0;
                 ctl_rdata[   14] = ctl_dlldly_flag ;
                 ctl_rdata[   13] = ctl_dlldly_move ;
@@ -313,13 +315,11 @@ module hyperram_phy #(
                 ctl_rdata[ 7: 0] = ctl_dll_step    ;
             end
             // STS_DLY_DQ (IODELAY status register for DQ)
-            5'b1_??01: begin
-                ctl_rdata[   16] = '0;
+            6'b10_??01: begin
                 ctl_rdata[15: 0] = ctl_dly_df_dq;
             end
             // CTL_STS_DLY (IODELAY control/status register)
-            5'b1_??10: begin
-                ctl_rdata[   16] = '0;
+            6'b10_??10: begin
                 ctl_rdata[15: 5] = '0;
                 ctl_rdata[    4] = ctl_dly_setn   ;
                 ctl_rdata[    3] = ctl_dly_value  ;
@@ -327,12 +327,11 @@ module hyperram_phy #(
                 ctl_rdata[ 1: 0] = ctl_dly_df_rwds;
             end
             // CTL_STS_CFG_IDN (control/status registers for access to configuration/identification registers)
-            5'b1_??11: begin
-                ctl_rdata[   16] = '0;
+            6'b10_??11: begin
                 ctl_rdata[15: 9] = '0;
                 ctl_rdata[    8] = ctl_rsp_busy;
-                ctl_rdata[    7] = ctl_cfg_read  [1];
-                ctl_rdata[    6] = ctl_cfg_read  [0];
+                ctl_rdata[    7] = ctl_cfg_read   [1];
+                ctl_rdata[    6] = ctl_cfg_read   [0];
                 ctl_rdata[    5] = ctl_cfg_select [1];
                 ctl_rdata[    4] = ctl_cfg_select [0];
                 ctl_rdata[ 3: 2] = ctl_cfg_index;
@@ -341,7 +340,6 @@ module hyperram_phy #(
             end
             // read values for reserved registers are undefined
             default: begin
-                ctl_rdata[   16] = 'x;
                 ctl_rdata[15: 0] = 'x;
             end
         endcase
@@ -462,7 +460,7 @@ module hyperram_phy #(
 ///////////////////////////////////////////////////////////////////////////////
 
     // timing that depends on clock frequency
-    localparam int unsigned T_RWR_LENGTH = 2;
+    localparam int unsigned T_RWR_LENGTH = 2+4;  // TODO
     localparam int unsigned T_RWR_WIDTH = $clog2(T_RWR_LENGTH);
 
     // counter for (AC sequence + latency)      AC
@@ -612,6 +610,8 @@ module hyperram_phy #(
 // SDR (single data rate) FSM (handling clock frequency dependant timing)
 ///////////////////////////////////////////////////////////////////////////////
 
+    // TODO: redo this calculation
+
     always_ff @(posedge clk, posedge rst)
     if (rst) begin
         fsm_sdr_rwr_cnt <= '0;
@@ -624,7 +624,7 @@ module hyperram_phy #(
     end
 
     // FSM is active during a fsm_dat_cycle and its start
-    assign fsm_sdr_cycle = fsm_cfg_start[chn] | fsm_cfg_cycle[chn] | inf_req_transfer | fsm_dat_cycle;
+    assign fsm_sdr_cycle = fsm_cfg_cycle[chn] | inf_req_transfer | fsm_dat_cycle;
 
     assign fsm_sdr_idle = ~|fsm_sdr_rwr_cnt;
 
@@ -633,9 +633,11 @@ module hyperram_phy #(
 ///////////////////////////////////////////////////////////////////////////////
 
     // DQ path multiplexer
-    logic [2-1:0] sdr_mux_dq_s;  // select
-    logic [8-1:0] sdr_mux_dq_p [0:4-1];
-    logic [8-1:0] sdr_mux_dq_n [0:4-1];
+    logic [16-1:0] sdr_mux_dq_0;
+    logic [16-1:0] sdr_mux_dq_1;
+    logic [16-1:0] sdr_mux_dq_2;
+
+    logic [3:0] sdr_cs_dly;
 
     // DDR input/output signals
     logic         sdr_ck_e;
@@ -658,30 +660,33 @@ module hyperram_phy #(
 
     assign fsm_dat_rwds = sdr_rwds_i_n;
 
-    // DQ multiplexer array
-    //                          configuration   , AC (combinational)      , AC (shift register)     , write data
-    assign sdr_mux_dq_p = '{0: fsm_cfg_dq[15:08], 1: inf_req_ac_cmb[47:40], 2: fsm_req_ac_reg[31:24], 3: inf_wdt_data[chn][07:00]};
-    assign sdr_mux_dq_n = '{0: fsm_cfg_dq[07:00], 1: inf_req_ac_cmb[39:32], 2: fsm_req_ac_reg[23:16], 3: inf_wdt_data[chn][15:08]};
-
     // DQ multiplexer
-    assign sdr_dq_o_p = sdr_mux_dq_p[sdr_mux_dq_s];
-    assign sdr_dq_o_n = sdr_mux_dq_n[sdr_mux_dq_s];
+    //                                         configuration         : AC (combinational)
+    assign sdr_mux_dq_0 = fsm_cfg_cycle[chn] ? fsm_cfg_dq            : inf_req_ac_cmb[47:32];;
+    assign sdr_mux_dq_1 = fsm_dat_ac         ? fsm_req_ac_reg[31:16] : {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
+    //                                         AC (shift register)   : write data
 
-    // DQ multiplexer select
-    always_comb begin
-        if      (fsm_cfg_cycle[chn])  sdr_mux_dq_s = 2'd0;  // configuration
-        else if (inf_req_transfer)    sdr_mux_dq_s = 2'd1;  // AC (combinational)
-        else if (fsm_dat_ac)          sdr_mux_dq_s = 2'd2;  // AC (registered)
-        else                          sdr_mux_dq_s = 2'd3;  // write data
-    end
+    assign sdr_mux_dq_2 = fsm_dat_cycle ? sdr_mux_dq_1 : sdr_mux_dq_0;
 
-    // SDR: CK CS# DQ RWDS
+    assign sdr_dq_o_p = sdr_mux_dq_2[15:08];
+    assign sdr_dq_o_n = sdr_mux_dq_2[07:00];
+
+    // SDR: CS# (delayed by 2 clock periods)
+    always_ff @(posedge clk, posedge rst)
+    if (rst)  sdr_cs_dly <= '0;
+    else      sdr_cs_dly <= {sdr_cs_dly[2:0], fsm_sdr_cycle};
+
+    // SDR: CS# (delayed by 1/2 clock periods)
+    always_ff @(negedge clk, posedge rst)
+    if (rst)  sdr_cs_n <= 1'b0;
+    else      sdr_cs_n <= ~|sdr_cs_dly[3:1];
+
+    // SDR: CK DQ RWDS
     assign sdr_ck_e   =  fsm_sdr_cycle;
-    assign sdr_cs_n   = ~fsm_sdr_cycle;
     assign sdr_dq_t   = ~(fsm_cfg_cycle[chn] | inf_req_transfer | fsm_dat_ac | fsm_dat_write);
     assign sdr_rwds_t = ~(~fsm_req_read & fsm_lat_last | fsm_dat_write);
 
-//    // delayed
+//    // delayed output enable
 //    logic         sdr_dq_t_dly;
 //    always_ff @(posedge clk)
 //    if (rst)  sdr_dq_t_dly <= 1'b0;
@@ -714,44 +719,19 @@ module hyperram_phy #(
 // HyperRAM RESET# output
 ///////////////////////////////////////////////////////////////////////////////
 
-`ifdef HYPERRAM_SYNCHRONOUS_RESET
-
-    logic sdr_reset_n_cdc;
-    logic sdr_reset_n;
-    logic ddr_reset_n_o;
-
-    // clock domain crossing from control interface to system interface
-    always_ff @(posedge clk, posedge rst)
-    if (rst) begin
-        sdr_reset_n_cdc <= 1'b0;
-        sdr_reset_n     <= 1'b0;
-    end else begin
-        sdr_reset_n_cdc <= ctl_dev_reset_n[chn];
-        sdr_reset_n     <= sdr_reset_n_cdc;
-    end
-
-    ODDR oddr_rst (
-        .Q0  (ddr_reset_n_o),
-        .Q1  (),
-        .D0  (sdr_reset_n),
-        .D1  (sdr_reset_n),
-        .TX  (1'b1),
-        .CLK (clk)
-    );
-
-    OBUF obuf_reset_n (
-        .O   (O_psram_reset_n[chn]),
-        .I   (ddr_reset_n_o)
-    );
-
-`else
-
     OBUF obuf_reset_n (
         .O   (O_psram_reset_n[chn]),
         .I   (ctl_dev_reset_n[chn])
     );
 
-`endif
+///////////////////////////////////////////////////////////////////////////////
+// HyperRAM CS# output
+///////////////////////////////////////////////////////////////////////////////
+
+    OBUF obuf_cs_n (
+        .O   (O_psram_cs_n[chn]),
+        .I   (sdr_cs_n)
+    );
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM CK/CK# output
@@ -791,29 +771,6 @@ module hyperram_phy #(
     OBUF obuf_ck_p (
         .O   (O_psram_ck_n[chn]),
         .I   (ddr_ck_n_o)
-    );
-
-///////////////////////////////////////////////////////////////////////////////
-// HyperRAM CS# output
-///////////////////////////////////////////////////////////////////////////////
-
-    wire ddr_cs_n_o;  // IO output
-
-    ODDR #(
-        .TXCLK_POL (1'b1),
-        .INIT (1'b1)
-    ) oddr_cs_n (
-        .Q0  (ddr_cs_n_o),
-        .Q1  (),
-        .D0  (sdr_cs_n),
-        .D1  (sdr_cs_n),
-        .TX  (1'b1),
-        .CLK (clk)
-    );
-
-    OBUF obuf_cs_n (
-        .O   (O_psram_cs_n[chn]),
-        .I   (ddr_cs_n_o)
     );
 
 ///////////////////////////////////////////////////////////////////////////////
