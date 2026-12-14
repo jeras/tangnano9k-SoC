@@ -10,6 +10,7 @@
 
 module hyperram_phy #(
     // controller configuration
+    parameter  int    CHANNELS             = 2,           // number of HyperRAM channels (1 or 2)
     parameter  int    FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
     // HyperRAM configuration (parameter defaults are also HyperRAM device defaults)
 `ifdef IVERILOG
@@ -30,45 +31,44 @@ module hyperram_phy #(
     // NOTE: there are more detailed comments about parameters in the code below
 )(
     // control interface (separate clock domain)
-    input  logic                  ctl_clk,    // clock (independent from system bus clock)
-    input  logic                  ctl_rst,    // reset (independent from system bus reset)
-    input  logic                  ctl_valid,  // handshake valid (the interface is always ready)
-    input  logic                  ctl_write,  // write enable
-    input  logic      [1+4+1-1:0] ctl_addr ,  // address
-    input  logic          [8-1:0] ctl_wdata,  // write data
-    output logic          [8-1:0] ctl_rdata,  // read data
+    input  logic          ctl_clk,    // clock (independent from system bus clock)
+    input  logic          ctl_rst,    // reset (independent from system bus reset)
+    input  logic          ctl_valid,  // handshake valid
+    output logic          ctl_ready,  // handshake ready (the interface is always ready)
+    input  logic          ctl_write,  // write enable
+    input  logic  [5-1:0] ctl_addr ,  // address
+    input  logic [16-1:0] ctl_wdata,  // write data
+    output logic [17-1:0] ctl_rdata,  // read data
+
     // system clock/reset
-    input  logic                  clk,        // SDR clock
-    input  logic                  rst,        // SDR reset
-    // configuration write request/status
-    input  logic                  cfg_valid,  // handshake valid (indicates the start of the configuration sequence)
-    output logic                  cfg_ready,  // handshake ready (indicates the end of the configuration sequence)
-    input  logic          [2-1:0] cfg_index,  // sequence index inside configuration memory 0~3)
+    input  logic                                clk,            // SDR clock
+    input  logic                                rst,            // SDR reset
     // interface: request
-    input  logic                  inf_req_valid,  // request handshake valid
-    output logic                  inf_req_ready,  // request handshake ready
-    input  logic                  inf_req_brst ,  // burst type 0: wrapped, 1: linear
-    input  logic                  inf_req_read ,  // 0: write, 1: read
-    input  logic [SIZE_WIDTH-1:0] inf_req_size ,  // read stream size (inf_req_size+1) in 16 bit words
-    input  logic [ADDR_WIDTH-1:0] inf_req_addr ,  // word (16-bit) address
+    input  logic [CHANNELS-1:0]                 inf_req_valid,  // request handshake valid
+    output logic [CHANNELS-1:0]                 inf_req_ready,  // request handshake ready
+    input  logic [CHANNELS-1:0]                 inf_req_brst ,  // burst type 0: wrapped, 1: linear
+    input  logic [CHANNELS-1:0]                 inf_req_read ,  // 0: write, 1: read
+    input  logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_req_size ,  // read stream size (inf_req_size+1) in 16 bit words
+    input  logic [CHANNELS-1:0][ADDR_WIDTH-1:0] inf_req_addr ,  // word (16-bit) address
     // interface: memory write data
-    input  logic                  inf_wdt_valid,  // valid write data is available (active clock stop)
-    output logic                  inf_wdt_ready,  // ready to accept write data
-    input  logic                  inf_wdt_last ,  // last data word in write stream
-    input  logic [BYTE_WIDTH-1:0] inf_wdt_byte ,  // byte enable
-    input  logic [DATA_WIDTH-1:0] inf_wdt_data ,  // write data
+    input  logic [CHANNELS-1:0]                 inf_wdt_valid,  // valid write data is available (active clock stop)
+    output logic [CHANNELS-1:0]                 inf_wdt_ready,  // ready to accept write data
+    input  logic [CHANNELS-1:0]                 inf_wdt_last ,  // last data word in write stream
+    input  logic [CHANNELS-1:0][BYTE_WIDTH-1:0] inf_wdt_byte ,  // byte enable
+    input  logic [CHANNELS-1:0][DATA_WIDTH-1:0] inf_wdt_data ,  // write data
     // interface: memory read data
-    input  logic                  inf_rdt_pause,  // pause data strobes after ODDR delay (active clock stop)
-    output logic                  inf_rdt_strb ,  // strobe read data word
-    output logic                  inf_rdt_last ,  // marks last data word in the read stream
-    output logic [DATA_WIDTH-1:0] inf_rdt_data ,  // read data (byte enable is ignored)
+    input  logic [CHANNELS-1:0]                 inf_rdt_pause,  // pause data strobes after ODDR delay (active clock stop)
+    output logic [CHANNELS-1:0]                 inf_rdt_strb ,  // strobe read data word
+    output logic [CHANNELS-1:0]                 inf_rdt_last ,  // marks last data word in the read stream
+    output logic [CHANNELS-1:0][DATA_WIDTH-1:0] inf_rdt_data ,  // read data (byte enable is ignored)
+
     // HyperRAM physical interface
-    output logic        O_psram_reset_n,
-    output logic        O_psram_ck,
-    output logic        O_psram_ck_n,
-    output logic        O_psram_cs_n,
-    inout  logic       IO_psram_rwds,
-    inout  logic [7:0] IO_psram_dq
+    output logic [CHANNELS-1:0]       O_psram_reset_n,
+    output logic [CHANNELS-1:0]       O_psram_ck,
+    output logic [CHANNELS-1:0]       O_psram_ck_n,
+    output logic [CHANNELS-1:0]       O_psram_cs_n,
+    inout  logic [CHANNELS-1:0]      IO_psram_rwds,
+    inout  logic [CHANNELS-1:0][7:0] IO_psram_dq
 );
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -132,43 +132,26 @@ module hyperram_phy #(
     localparam [04:02] CR1_DISTRIBUTED = 2'b01;  // 4us (default)
 
 ///////////////////////////////////////////////////////////////////////////////
-// timing parameters/signals
-///////////////////////////////////////////////////////////////////////////////
-
-    // timing that depends on clock frequency
-    localparam int unsigned T_RWR_LENGTH = 2;
-    localparam int unsigned T_RWR_WIDTH = $clog2(T_RWR_LENGTH);
-
-    // counter for (AC sequence + latency)      AC
-    localparam int unsigned AC_LAT_CNT_LENGTH = 3 + 2*INITIAL_LATENCY;
-    localparam int unsigned AC_LAT_CNT_WIDTH = $clog2(AC_LAT_CNT_LENGTH);
-
-    //
-    logic                   fsm_sdr_cycle;  // active CS cycle
-    logic                   fsm_sdr_idle;   // idle again after some clock periods
-    logic [T_RWR_WIDTH-1:0] fsm_sdr_rwr_cnt;
-
-///////////////////////////////////////////////////////////////////////////////
 // HyperRAM configuration/status interface
 ///////////////////////////////////////////////////////////////////////////////
 
-// | address    | type | pwr/rst      | description |
-// |------------|------|--------------|-------------|
-// | 7'h00:7h07 |  RW  | CR0 seq.     | Configuration sequence 0 (intended for HyperRAM configuration register 0 write). |
-// | 7'h08:7h0f |  RW  | CR0 seq.     | Configuration sequence 0 (intended for HyperRAM configuration register 1 write). |
-// | 7'h10:7h17 |  RW  | undefined    | Configuration sequence 0 (intended for HyperRAM entering power conservation modes). |
-// | 7'h18:7h1f |  RW  | undefined    | Configuration sequence 0 (intended for reading HyperRAM configuration registers). |
-// | 7'h20      |  RW  | 8'b????_0000 | HyperRAM device Reset/CS register; [1:0] reset (active low), [3:2] CS (active high). |
-// | 7'h21      |  RW  | 8'b????_???? | Configuration read/write request; [7:6] sequence index, [5:4] instance enable/status, [5] instance select, [4] start/status. |
-// | 7'h22      |  RW  | 8'b????_???? | CK DLL steps. |
-// | 7'h23      |  RW  | 8'b????_???? | Delay register. |
-// | 7'h40:6h5f |  RW  |              | Configuration register read RWDS. | 
-// | 7'h60:6h7f |  RW  |              | Configuration register read DQ. | 
+// | address  | type | pwr/rst      | description |
+// |------------|----|--------------|-------------|
+// | 6'h00:6h03 | RW | CR0 seq.     | Configuration sequence 0 (intended for HyperRAM configuration register 0 write). |
+// | 6'h04:6h07 | RW | CR0 seq.     | Configuration sequence 0 (intended for HyperRAM configuration register 1 write). |
+// | 6'h08:6h0b | RW | undefined    | Configuration sequence 0 (intended for HyperRAM entering power conservation modes). |
+// | 6'h0c:6h0f | RW | undefined    | Configuration sequence 0 (intended for reading HyperRAM configuration registers). |
+// | 6'h10      | RW | 8'b????_0000 | HyperRAM device Reset/CS register; [1:0] reset (active low), [3:2] CS (active high). |
+// | 6'h21      | RW | 8'b????_???? | Configuration read/write request; [7:6] sequence index, [5:4] instance enable/status, [5] instance select, [4] start/status. |
+// | 6'h22      | RW | 8'b????_???? | CK DLL steps. |
+// | 6'h23      | RW | 8'b????_???? | Delay register. |
+// | 6'h40:6h5f | RW |              | Configuration register read RWDS table. |
+// | 6'h60:6h7f | RW |              | Configuration register read DQ table. |
 
 
-    // configuration sequence memory (only default for configuration register 0/1 are initialized on power-up)
+    // configuration request sequence memory (only default for configuration register 0/1 are initialized on power-up)
     // TODO: check the burst type bit, Infineon seems to have preferences
-    logic [16-1:0] cfg_mem [0:16-1] = '{
+    logic [16-1:0] cfg_req_mem [0:16-1] = '{
         // Configuration Register 0 Write
         {2'd0, 2'd0}: {8'h60, 8'h00},  // CA[47:32]
         {2'd0, 2'd1}: {8'h01, 8'h00},  // CA[31:16]
@@ -182,6 +165,23 @@ module hyperram_phy #(
         default: '0
     };
 
+    // configuration response sequence memory
+    logic [16-1:0] cfg_rsp_mem [0:16-1];
+
+    // DLL signals
+    logic               [8-1:0] ctl_dll_step    ;
+    logic                       ctl_dll_lock    ;
+    logic                       ctl_dll_updncntl;
+    logic                       ctl_dll_stop    ;
+
+    // DLLDLY signals
+    logic               [8-1:0] ctl_dlldly_step  ;
+    logic                       ctl_dlldly_dir   ;
+    logic                       ctl_dlldly_loadn ;
+    logic                       ctl_dlldly_move  ;
+    logic                       ctl_dlldly_flag  ;
+    logic                       ctl_dlldly_clkout;
+
     // NOTE: according to the Verilog simulation models, the delay type selection SDTAP
     //       also acts as an active low reset for the delay (reset to C_STATIC_DLY parameter)
 
@@ -190,131 +190,194 @@ module hyperram_phy #(
     //       at zero (if SETN==1) or max 127 (if SETN==0)
 
     // IODELAY signals
-    logic       cfg_df_rwds;  // an output flag that represents under-flow or overflow in dynamic delay adjustment
-    logic [7:0] cfg_df_dq;
-    logic       cfg_sdtap;  // delay type selection (0: loads the static delay, 1: uses the dynamic delay)
-    logic       cfg_value;  // a falling edge on VALUE performs a dynamic increment/decrement
-    logic       cfg_setn;   // sets the direction of dynamic delay adjustment (0: Increases delay, 1: Decreases delay)
+    logic [CHANNELS-1:0][8-1:0] ctl_dly_df_dq;
+    logic [CHANNELS-1:0]        ctl_dly_df_rwds;  // an output flag that represents under-flow or overflow in dynamic delay adjustment
+    logic                       ctl_dly_sdtap;  // delay type selection (0: loads the static delay, 1: uses the dynamic delay)
+    logic                       ctl_dly_value;  // a falling edge on VALUE performs a dynamic increment/decrement
+    logic                       ctl_dly_setn;   // sets the direction of dynamic delay adjustment (0: Increases delay, 1: Decreases delay)
 
-    // configuration interface write access
-    always_ff @(posedge ctl_clk)
-    if (ctl_valid) begin
-        if (ctl_addr[6] == 1'b0) begin
-            // write to configuration memory (big endian)
-            if (ctl_write) begin
-                if (ctl_addr[0]) cfg_mem[ctl_addr[5-1:1]][07:00] <= ctl_wdata;
-                else             cfg_mem[ctl_addr[5-1:1]][15:08] <= ctl_wdata;
+    // HyperRAM device reset_n (active low)
+    logic [CHANNELS-1:0]        ctl_dev_reset_n;
+
+    // configuration write/read request/response
+    logic [CHANNELS-1:0]        ctl_cfg_ena;    // request enable
+    logic               [2-1:0] ctl_cfg_index;  // request table index
+
+    // configuration write/read request/response CDC (clock domain crossing)
+    logic ctl_req_tgl;
+    logic ctl_req_tgl0;
+    logic ctl_req_tgl1;
+    logic ctl_req_tgl2;
+    logic ctl_req_start;
+
+    logic ctl_rsp_tgl0;
+    logic ctl_rsp_tgl1;
+    logic ctl_rsp_busy;
+
+    // control interface local signals
+    logic       ctl_transfer;
+
+    assign ctl_transfer = ctl_valid & ctl_ready;
+
+    // control interface has no backpressure
+    assign ctl_ready = 1'b1;
+
+    // control interface write access
+    always_ff @(posedge ctl_clk, posedge ctl_rst)
+    if (ctl_rst) begin
+        // CTL_STS_DLL (DLL control/status register)
+//      ctl_dlldly_flag  <= '0;
+        ctl_dlldly_move  <= '0;
+        ctl_dlldly_loadn <= '0;
+        ctl_dlldly_dir   <= '0;
+        ctl_dll_stop     <= '0;
+        ctl_dll_updncntl <= '0;
+//      ctl_dll_lock     <= '0;
+//      ctl_dll_step     <= '0;
+        // STS_DLY_DQ (IODELAY status register for DQ)
+//      ctl_dly_df_dq    <= '0;
+        // CTL_STS_DLY (IODELAY control/status register)
+        ctl_dly_setn     <= '0;
+        ctl_dly_value    <= '0;
+        ctl_dly_sdtap    <= '0;
+//      ctl_dly_df_rwds  <= '0;
+        // CTL_STS_CFG_IDN (control/status registers for access to configuration/identification registers)
+        ctl_req_tgl      <= '0;
+        ctl_cfg_index    <= '0;
+        ctl_dev_reset_n  <= '0;
+    end else if (ctl_transfer & ctl_write) begin
+        unique casez (ctl_addr)
+            // write to configuration request memory (big endian)
+            5'b0_????: begin
+                // TODO: memory should not be in a an always block with reset
+                cfg_req_mem[ctl_addr[3:0]] <= ctl_wdata;
             end
-        end else begin
-            
-        end
+            // CTL_STS_DLL (DLL control/status register)
+            5'b1_??00: begin
+//              ctl_dlldly_flag    <= ctl_wdata[   14];
+                ctl_dlldly_move    <= ctl_wdata[   13];
+                ctl_dlldly_loadn   <= ctl_wdata[   12];
+                ctl_dlldly_dir     <= ctl_wdata[   11];
+                ctl_dll_stop       <= ctl_wdata[   10];
+                ctl_dll_updncntl   <= ctl_wdata[    9];
+//              ctl_dll_lock       <= ctl_wdata[    8];
+//              ctl_dll_step       <= ctl_wdata[ 7: 0];
+            end
+            // STS_DLY_DQ (IODELAY status register for DQ)
+            5'b1_??01: begin
+//              ctl_dly_df_dq[1]   <= ctl_wdata[15: 8];
+//              ctl_dly_df_dq[0]   <= ctl_wdata[ 7: 0];
+            end
+            // CTL_STS_DLY (IODELAY control/status register)
+            5'b1_??10: begin
+                ctl_dly_setn       <= ctl_wdata[  4];
+                ctl_dly_value      <= ctl_wdata[  3];
+                ctl_dly_sdtap      <= ctl_wdata[  2];
+//              ctl_dly_df_rwds    <= ctl_wdata[1:0];
+            end
+            // CTL_STS_CFG_IDN (control/status registers for access to configuration/identification registers)
+            5'b1_??11: begin
+                ctl_req_tgl <= ctl_req_tgl ^ ctl_wdata[6];
+                ctl_cfg_ena[1]     <= ctl_wdata[    5];
+                ctl_cfg_ena[0]     <= ctl_wdata[    4];
+                ctl_cfg_index      <= ctl_wdata[ 3: 2];
+                ctl_dev_reset_n[1] <= ctl_wdata[    1];
+                ctl_dev_reset_n[0] <= ctl_wdata[    0];
+            end
+            // writes to reserved registers have no effect
+            default: begin  end
+        endcase
     end
 
-    // configuration interface read access
+    // control interface read access
     always_comb begin
-        if (ctl_addr[6] == 1'b0) begin
-            // read from configuration memory
-            if (ctl_addr[0]) ctl_rdata = cfg_mem[ctl_addr[5-1:1]][07:00];
-            else             ctl_rdata = cfg_mem[ctl_addr[5-1:1]][15:08];
-        end else begin
-            
-        end
+        unique casez (ctl_addr)
+            // read from configuration response memory (big endian)
+            5'b0_????: begin
+                ctl_rdata = {1'b0, cfg_rsp_mem[ctl_addr[3:0]]};
+            end
+            // CFG_STS_DLL (DLL control status register)
+            5'b1_??00: begin
+                ctl_rdata[   16] = '0;
+                ctl_rdata[   15] = '0;
+                ctl_rdata[   14] = ctl_dlldly_flag ;
+                ctl_rdata[   13] = ctl_dlldly_move ;
+                ctl_rdata[   12] = ctl_dlldly_loadn;
+                ctl_rdata[   11] = ctl_dlldly_dir  ;
+                ctl_rdata[   10] = ctl_dll_stop    ;
+                ctl_rdata[    9] = ctl_dll_updncntl;
+                ctl_rdata[    8] = ctl_dll_lock    ;
+                ctl_rdata[ 7: 0] = ctl_dll_step    ;
+            end
+            // STS_DLY_DQ (IODELAY status register for DQ)
+            5'b1_??01: begin
+                ctl_rdata[   16] = '0;
+                ctl_rdata[15: 0] = ctl_dly_df_dq;
+            end
+            // CTL_STS_DLY (IODELAY control/status register)
+            5'b1_??10: begin
+                ctl_rdata[   16] = '0;
+                ctl_rdata[15: 5] = '0;
+                ctl_rdata[    4] = ctl_dly_setn   ;
+                ctl_rdata[    3] = ctl_dly_value  ;
+                ctl_rdata[    2] = ctl_dly_sdtap  ;
+                ctl_rdata[ 1: 0] = ctl_dly_df_rwds;
+            end
+            // CTL_STS_CFG_IDN (control/status registers for access to configuration/identification registers)
+            5'b1_??11: begin
+                ctl_rdata[   16] = '0;
+                ctl_rdata[15: 7] = '0;
+                ctl_rdata[    6] = ctl_rsp_busy;
+                ctl_rdata[    5] = ctl_cfg_ena[1];
+                ctl_rdata[    4] = ctl_cfg_ena[0];
+                ctl_rdata[ 3: 2] = ctl_cfg_index;
+                ctl_rdata[    1] = ctl_dev_reset_n[1];
+                ctl_rdata[    0] = ctl_dev_reset_n[0];
+            end
+            // read values for reserved registers are undefined
+            default: begin
+                ctl_rdata[   16] = 'x;
+                ctl_rdata[15: 0] = 'x;
+            end
+        endcase
     end
-    
 
-    // TODO: state machine for delay adjustment, since the signals are not synchronous, no CDC is required
-    assign cfg_sdtap = 1'b0;  // static delay is used
-    assign cfg_value = 1'b0;
-    assign cfg_setn  = 1'b0;
-
-///////////////////////////////////////////////////////////////////////////////
-// clock DLL
-///////////////////////////////////////////////////////////////////////////////
-
-    // DLL signals
-    logic [7:0] dll_step    ;
-    logic       dll_lock    ;
-    logic       dll_updncntl;
-    logic       dll_stop    ;
-
-    // DLLDLY signals
-    logic [7:0] dlldly_step  ;
-    logic       dlldly_dir   ;
-    logic       dlldly_loadn ;
-    logic       dlldly_move  ;
-    logic       dlldly_flag  ;
-    logic       dlldly_clkout;
-
-    // DLL continuously outputs the measured number of steps
-    // NOTE: performing the measurement once and than
-    //       latching the output and stopping the measurement
-    //       might reduce power and affect stability
-    assign dll_updncntl = 1'b0;  // step number output latch enable (active low)
-    assign dll_stop     = 1'b0;
-
-    // DLL measures the number of ~25ps steps needed for a 90DEG phase shift
-    DLL #(
-        .SCAL_EN   ("false"),  // 90DEG phase shift
-        .DIV_SEL   (1'b0)      // 1'b0, normal lock mode; 1'b1, fast lock mode
-    ) dll (
-        .STEP     (dll_step    ),
-        .LOCK     (dll_lock    ),
-        .UPDNCNTL (dll_updncntl),
-        .STOP     (dll_stop    ),
-        .CLKIN    (clk),
-        .RESET    (rst)
-    );
-
-    // use the STEP number from DLL to drive DLLDLY
-    assign dlldly_step  = dll_step;
-
-    // DLLDLY does not dynamically adjust the delay (phase shift)
-    assign dlldly_loadn = 1'b0;
-    assign dlldly_move  = 1'b0;
-    assign dlldly_dir   = 1'b0;
-
-    // DLLDLY applies the number of delay steps to the clock output
-    DLLDLY #(
-        .DLL_INSEL (1'b1),
-        .DLY_SIGN  (1'b0),
-        .DLY_ADJ   (0)
-    ) dlldly (
-        .CLKOUT  (dlldly_clkout),
-        .FLAG    (dlldly_flag  ),
-        .DLLSTEP (dlldly_step  ),
-        .LOADN   (dlldly_loadn ),
-        .MOVE    (dlldly_move  ),
-        .DIR     (dlldly_dir   ),
-        .CLKIN   (clk)
-    );
-
-    // phase-shifted clock for driving CK/CK#
-    logic clk_ck;
-
-    assign clk_ck = dlldly_clkout;
+    assign ctl_rsp_busy = ctl_req_tgl ^ ctl_rsp_tgl1;
 
 ///////////////////////////////////////////////////////////////////////////////
 // configuration write request/status FSM
 ///////////////////////////////////////////////////////////////////////////////
 
-    // configuration write request/status
-    logic          cfg_transfer;
-
     logic          fsm_cfg_cycle;
     logic          fsm_cfg_last;
     logic  [2-1:0] fsm_cfg_cnt;       // cycle counter
+    logic          fsm_cfg_tgl;
 
     // FSM configuration signals
-    logic  [2-1:0] fsm_cfg_index;
     logic [16-1:0] fsm_cfg_dq;
 
-    assign cfg_ready    = ~fsm_cfg_cycle & fsm_sdr_idle;
-    assign cfg_transfer = cfg_valid & cfg_ready;
+    // CDC from configuration domain to interface domain
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        ctl_req_tgl0 <= 1'b0;
+        ctl_req_tgl1 <= 1'b0;
+        ctl_req_tgl2 <= 1'b0;
+    end else begin
+        ctl_req_tgl0 <= ctl_req_tgl;
+        ctl_req_tgl1 <= ctl_req_tgl0;
+        ctl_req_tgl2 <= ctl_req_tgl1;
+    end
 
-    // copy index on transfer
-    always_ff @(posedge clk)
-    if (cfg_transfer) begin
-        fsm_cfg_index <= cfg_index;
+    assign ctl_req_start = ctl_req_tgl1 ^ ctl_req_tgl2;
+
+    // CDC from interface domain to control domain
+    always_ff @(posedge ctl_clk, posedge ctl_rst)
+    if (rst) begin
+        ctl_rsp_tgl0 <= 1'b0;
+        ctl_rsp_tgl1 <= 1'b0;
+    end else begin
+        ctl_rsp_tgl0 <= fsm_cfg_tgl;
+        ctl_rsp_tgl1 <= ctl_rsp_tgl0;
     end
 
     // configuration FSM
@@ -322,10 +385,11 @@ module hyperram_phy #(
     if (rst) begin
         fsm_cfg_cycle <= 1'b0;
         fsm_cfg_cnt   <= 2'd0;
+        fsm_cfg_tgl   <= 1'b0;
     end else begin
         // IDLE
         if (~fsm_cfg_cycle) begin
-            if (cfg_transfer) begin
+            if (ctl_req_start) begin
                 fsm_cfg_cycle <= 1'b1;
             end
         end
@@ -333,7 +397,8 @@ module hyperram_phy #(
         else begin
             fsm_cfg_cnt <= fsm_cfg_cnt + 2'd1;
             if (fsm_cfg_last) begin
-                fsm_cfg_cycle  <= 1'b0;
+                fsm_cfg_cycle <= 1'b0;
+                fsm_cfg_tgl   <= ~fsm_cfg_tgl;
             end
         end
     end
@@ -341,7 +406,72 @@ module hyperram_phy #(
     assign fsm_cfg_last = (fsm_cfg_cnt == 2'd3);
 
     // configuration memory readout
-    assign fsm_cfg_dq = cfg_mem[{fsm_cfg_index, fsm_cfg_cnt}];
+    assign fsm_cfg_dq = cfg_req_mem[{ctl_cfg_index, fsm_cfg_cnt}];
+
+///////////////////////////////////////////////////////////////////////////////
+// clock DLL
+///////////////////////////////////////////////////////////////////////////////
+
+    // DLL measures the number of ~25ps steps needed for a 90DEG phase shift
+    DLL #(
+        .SCAL_EN   ("false"),  // 90DEG phase shift
+        .DIV_SEL   (1'b0)      // 1'b0, normal lock mode; 1'b1, fast lock mode
+    ) dll (
+        .STEP     (ctl_dll_step    ),
+        .LOCK     (ctl_dll_lock    ),
+        .UPDNCNTL (ctl_dll_updncntl),
+        .STOP     (ctl_dll_stop    ),
+        .CLKIN    (clk),
+        .RESET    (rst)
+    );
+
+    // use the STEP number from DLL to drive DLLDLY
+    // TODO: have the option to provide steps from a configuration register
+    assign ctl_dlldly_step  = ctl_dll_step;
+
+    // DLLDLY applies the number of delay steps to the clock output
+    DLLDLY #(
+        .DLL_INSEL (1'b1),
+        .DLY_SIGN  (1'b0),
+        .DLY_ADJ   (0)
+    ) dlldly (
+        .CLKOUT  (ctl_dlldly_clkout),
+        .FLAG    (ctl_dlldly_flag  ),
+        .DLLSTEP (ctl_dlldly_step  ),
+        .LOADN   (ctl_dlldly_loadn ),
+        .MOVE    (ctl_dlldly_move  ),
+        .DIR     (ctl_dlldly_dir   ),
+        .CLKIN   (clk)
+    );
+
+    // phase-shifted clock for driving CK/CK#
+    logic clk_ck;
+
+    assign clk_ck = ctl_dlldly_clkout;
+
+///////////////////////////////////////////////////////////////////////////////
+// channel generate loop begin
+///////////////////////////////////////////////////////////////////////////////
+
+    // timing that depends on clock frequency
+    localparam int unsigned T_RWR_LENGTH = 2;
+    localparam int unsigned T_RWR_WIDTH = $clog2(T_RWR_LENGTH);
+
+    // counter for (AC sequence + latency)      AC
+    localparam int unsigned AC_LAT_CNT_LENGTH = 3 + 2*INITIAL_LATENCY;
+    localparam int unsigned AC_LAT_CNT_WIDTH = $clog2(AC_LAT_CNT_LENGTH);
+
+    generate
+    for (genvar chn=0; chn<CHANNELS; chn++) begin: channel
+
+///////////////////////////////////////////////////////////////////////////////
+// timing parameters/signals
+///////////////////////////////////////////////////////////////////////////////
+
+    //
+    logic                   fsm_sdr_cycle;  // active CS cycle
+    logic                   fsm_sdr_idle;   // idle again after some clock periods
+    logic [T_RWR_WIDTH-1:0] fsm_sdr_rwr_cnt;
 
 ///////////////////////////////////////////////////////////////////////////////
 // interface data read/write FSM
@@ -394,10 +524,10 @@ module hyperram_phy #(
                 fsm_lat_cycle  <= 1'b1;
                 fsm_lat_cnt    <=  'd1;
                 // copy values from interface request
-                fsm_req_read   <= inf_req_read;
+                fsm_req_read   <= inf_req_read[chn];
                 fsm_req_ac_reg <= inf_req_ac_cmb[31:0];
-                if (inf_req_read) begin
-                    fsm_rdt_cnt    <= inf_req_size;                    
+                if (inf_req_read[chn]) begin
+                    fsm_rdt_cnt    <= inf_req_size[chn];
                 end
             end
         end
@@ -417,7 +547,7 @@ module hyperram_phy #(
                 fsm_dat_write <= ~fsm_req_read;
                 fsm_dat_read  <=  fsm_req_read;
             end else begin
-                if (fsm_dat_write & inf_wdt_last) begin
+                if (fsm_dat_write & inf_wdt_last[chn]) begin
                     fsm_dat_write <= 1'b0;
                 end
                 if (fsm_dat_read  & fsm_rdt_last) begin
@@ -428,7 +558,7 @@ module hyperram_phy #(
                         fsm_dat_cycle <= 1'b0;
                     end
                 end else begin
-                    if (inf_wdt_last) begin
+                    if (inf_wdt_last[chn]) begin
                         fsm_dat_cycle <= 1'b0;
                     end
                 end
@@ -446,7 +576,7 @@ module hyperram_phy #(
     assign fsm_lat_last2 = (fsm_lat_cnt == 1+INITIAL_LATENCY*2);
 
     // FSM last
-    generate
+//  generate
     if (INITIAL_LATENCY == 4) begin
         always_comb
         begin
@@ -460,15 +590,15 @@ module hyperram_phy #(
                          |  fsm_dat_extended & fsm_lat_last2;
         end
     end
-    endgenerate
+//  endgenerate
 
     assign fsm_rdt_next = {1'b0, fsm_rdt_cnt} - fsm_dat_read;
     assign fsm_rdt_last = fsm_rdt_next[8];
 
 
-    // AC field range:   [47]        , [46], [45]        , [44:16]           , [15:3]  , [2:0]
-    // AC field name:    R/W#        , AS  , burst type  , address           , reserved, address
-    assign inf_req_ac_cmb = {inf_req_read, 1'b0, inf_req_brst, inf_req_addr[31:3], 13'b0   , inf_req_addr[2:0]};
+    // AC field range:       [47]             , [46], [45]             , [44:16]                , [15:3]  , [2:0]
+    // AC field name:        R/W#             , AS  , burst type       , address                , reserved, address
+    assign inf_req_ac_cmb = {inf_req_read[chn], 1'b0, inf_req_brst[chn], inf_req_addr[chn][31:3], 13'b0   , inf_req_addr[chn][2:0]};
 
 ///////////////////////////////////////////////////////////////////////////////
 // SDR (single data rate) FSM (handling clock frequency dependant timing)
@@ -486,7 +616,7 @@ module hyperram_phy #(
     end
 
     // FSM is active during a fsm_dat_cycle and its start
-    assign fsm_sdr_cycle = fsm_cfg_cycle | inf_req_transfer | fsm_dat_cycle;
+    assign fsm_sdr_cycle = ctl_req_start | inf_req_transfer | fsm_dat_cycle;
 
     assign fsm_sdr_idle = ~|fsm_sdr_rwr_cnt;
 
@@ -515,15 +645,15 @@ module hyperram_phy #(
     wire  [8-1:0] sdr_dq_i_n;
 
     // RWDS
-    assign sdr_rwds_o_p = ~inf_wdt_byte[0] & fsm_dat_write;
-    assign sdr_rwds_o_n = ~inf_wdt_byte[1] & fsm_dat_write;
+    assign sdr_rwds_o_p = ~inf_wdt_byte[chn][0] & fsm_dat_write;
+    assign sdr_rwds_o_n = ~inf_wdt_byte[chn][1] & fsm_dat_write;
 
     assign fsm_dat_rwds = sdr_rwds_i_n;
 
     // DQ multiplexer array
-    //                  configuration   , AC (combinational)  , AC (shift register) , write data
-    assign sdr_mux_dq_p = '{0: fsm_cfg_dq[15:08], 1: inf_req_ac_cmb[47:40], 2: fsm_req_ac_reg[31:24], 3: inf_wdt_data[07:00]};
-    assign sdr_mux_dq_n = '{0: fsm_cfg_dq[07:00], 1: inf_req_ac_cmb[39:32], 2: fsm_req_ac_reg[23:16], 3: inf_wdt_data[15:08]};
+    //                          configuration   , AC (combinational)      , AC (shift register)     , write data
+    assign sdr_mux_dq_p = '{0: fsm_cfg_dq[15:08], 1: inf_req_ac_cmb[47:40], 2: fsm_req_ac_reg[31:24], 3: inf_wdt_data[chn][07:00]};
+    assign sdr_mux_dq_n = '{0: fsm_cfg_dq[07:00], 1: inf_req_ac_cmb[39:32], 2: fsm_req_ac_reg[23:16], 3: inf_wdt_data[chn][15:08]};
 
     // DQ multiplexer
     assign sdr_dq_o_p = sdr_mux_dq_p[sdr_mux_dq_s];
@@ -560,28 +690,37 @@ module hyperram_phy #(
 // system bus
 ///////////////////////////////////////////////////////////////////////////////
 
-    assign inf_req_ready = ~fsm_dat_cycle & fsm_sdr_idle;
+    assign inf_req_transfer = inf_req_valid[chn] & inf_req_ready[chn];
 
-    assign inf_req_transfer = inf_req_valid & inf_req_ready;
+    assign inf_req_ready[chn] = ~fsm_dat_cycle & fsm_sdr_idle;
 
-    assign inf_wdt_ready = fsm_dat_write;
+    assign inf_wdt_ready[chn] = fsm_dat_write;
 
     // system bus read data
-    assign inf_rdt_data = {sdr_dq_i_p, sdr_dq_i_n};
+    assign inf_rdt_data[chn] = {sdr_dq_i_p, sdr_dq_i_n};
 
     // system bus read data pulse
-    assign inf_rdt_strb = fsm_dat_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
+    assign inf_rdt_strb[chn] = fsm_dat_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM RESET# output
 ///////////////////////////////////////////////////////////////////////////////
 
+`ifdef HYPERRAM_SYNCHRONOUS_RESET
+
+    logic sdr_reset_n_cdc;
     logic sdr_reset_n;
     logic ddr_reset_n_o;
 
+    // clock domain crossing from control interface to system interface
     always_ff @(posedge clk, posedge rst)
-    if (rst)  sdr_reset_n <= 1'b0;
-    else      sdr_reset_n <= 1'b1;
+    if (rst) begin
+        sdr_reset_n_cdc <= 1'b0;
+        sdr_reset_n     <= 1'b0;
+    end else begin
+        sdr_reset_n_cdc <= ctl_dev_reset_n[chn];
+        sdr_reset_n     <= sdr_reset_n_cdc;
+    end
 
     ODDR oddr_rst (
         .Q0  (ddr_reset_n_o),
@@ -593,9 +732,18 @@ module hyperram_phy #(
     );
 
     OBUF obuf_reset_n (
-        .O   (O_psram_reset_n),
+        .O   (O_psram_reset_n[chn]),
         .I   (ddr_reset_n_o)
     );
+
+`else
+
+    OBUF obuf_reset_n (
+        .O   (O_psram_reset_n[chn]),
+        .I   (ctl_dev_reset_n[chn])
+    );
+
+`endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM CK/CK# output
@@ -628,12 +776,12 @@ module hyperram_phy #(
     );
 
     OBUF obuf_ck (
-        .O   (O_psram_ck),
+        .O   (O_psram_ck[chn]),
         .I   (ddr_ck_o)
     );
 
     OBUF obuf_ck_p (
-        .O   (O_psram_ck_n),
+        .O   (O_psram_ck_n[chn]),
         .I   (ddr_ck_n_o)
     );
 
@@ -656,7 +804,7 @@ module hyperram_phy #(
     );
 
     OBUF obuf_cs_n (
-        .O   (O_psram_cs_n),
+        .O   (O_psram_cs_n[chn]),
         .I   (ddr_cs_n_o)
     );
 
@@ -682,7 +830,7 @@ module hyperram_phy #(
 
     IOBUF iobuf_rwds (
         .O   (ddr_rwds_i),
-        .IO  (IO_psram_rwds),
+        .IO  (IO_psram_rwds[chn]),
         .I   (ddr_rwds_o),
         .OEN (ddr_rwds_t)
     );
@@ -691,11 +839,11 @@ module hyperram_phy #(
         .C_STATIC_DLY (0)
     ) idelay_rwds (
         .DO    (ddr_rwds_d),
-        .DF    (cfg_df_rwds),
+        .DF    (ctl_dly_df_rwds[chn]),
         .DI    (ddr_rwds_i),
-        .SDTAP (cfg_sdtap),
-        .VALUE (cfg_value),
-        .SETN  (cfg_setn)
+        .SDTAP (ctl_dly_sdtap),
+        .VALUE (ctl_dly_value),
+        .SETN  (ctl_dly_setn)
     );
 
     // Tristate DDR input
@@ -715,48 +863,48 @@ module hyperram_phy #(
     wire [7:0] ddr_dq_i;  // IO input
     wire [7:0] ddr_dq_d;  // IO input delay
 
-    genvar i;
-    generate
-    for (i=0; i<=7; i++) begin: dq
+    ODDR #(
+//      .TXCLK_POL (1'b1)
+        .TXCLK_POL (1'b0)
+    ) oddr_dq [8-1:0] (
+        .Q0  (ddr_dq_o  ),
+        .Q1  (ddr_dq_t  ),
+        .D0  (sdr_dq_o_p),
+        .D1  (sdr_dq_o_n),
+        .TX  (sdr_dq_t),
+        .CLK (clk)
+    );
 
-        ODDR #(
-//            .TXCLK_POL (1'b1)
-            .TXCLK_POL (1'b0)
-        ) oddr_dq (
-            .Q0  (ddr_dq_o   [i]),
-            .Q1  (ddr_dq_t   [i]),
-            .D0  (sdr_dq_o_p [i]),
-            .D1  (sdr_dq_o_n [i]),
-            .TX  (sdr_dq_t),
-            .CLK (clk)
-        );
+    IOBUF iobuf_dq [8-1:0] (
+        .O   (ddr_dq_i   ),
+        .IO  (IO_psram_dq[chn]),
+        .I   (ddr_dq_o   ),
+        .OEN (ddr_dq_t   )
+    );
 
-        IOBUF iobuf_dq (
-            .O   (ddr_dq_i   [i]),
-            .IO  (IO_psram_dq[i]),
-            .I   (ddr_dq_o   [i]),
-            .OEN (ddr_dq_t   [i])
-        );
+    IODELAY #(
+        .C_STATIC_DLY (0)
+    ) idelay_dq [8-1:0] (
+        .DO    (ddr_dq_d     ),
+        .DF    (ctl_dly_df_dq[chn]),
+        .DI    (ddr_dq_i     ),
+        .SDTAP (ctl_dly_sdtap),
+        .VALUE (ctl_dly_value),
+        .SETN  (ctl_dly_setn )
+    );
 
-        IODELAY #(
-            .C_STATIC_DLY (0)
-        ) idelay_dq (
-            .DO    (ddr_dq_d [i]),
-            .DF    (cfg_df_dq[i]),
-            .DI    (ddr_dq_i [i]),
-            .SDTAP (cfg_sdtap),
-            .VALUE (cfg_value),
-            .SETN  (cfg_setn)
-        );
+    IDDR iddr_dq [8-1:0] (
+        .Q0  (sdr_dq_i_p),
+        .Q1  (sdr_dq_i_n),
+        .D   (ddr_dq_d  ),
+        .CLK (clk)
+    );
 
-        IDDR iddr_dq (
-            .Q0  (sdr_dq_i_p [i]),
-            .Q1  (sdr_dq_i_n [i]),
-            .D   (ddr_dq_d   [i]),
-            .CLK (clk)
-        );
+///////////////////////////////////////////////////////////////////////////////
+// channel generate loop end
+///////////////////////////////////////////////////////////////////////////////
 
-    end: dq
+    end: channel
     endgenerate
 
 endmodule: hyperram_phy
