@@ -56,8 +56,12 @@ module hyperram_phy_test #(
 // local signals
 ///////////////////////////////////////////////////////////////////////////////
 
+    // dual port buffer
     logic [2-1:0][DATA_WIDTH-1:0] buf_mem [0:SIZE_LENGTH-1];
     logic [2-1:0][DATA_WIDTH-1:0] buf_rdt;
+
+    // TCB signals
+    logic [DAT-1:0] tcb_rsp_rdt_reg;
 
     // control interface (separate clock domain)
     logic          ctl_valid;
@@ -66,6 +70,15 @@ module hyperram_phy_test #(
     logic  [6-1:0] ctl_addr ;
     logic [16-1:0] ctl_wdata;
     logic [16-1:0] ctl_rdata;
+
+    logic                  req_brst;
+    logic                  req_read;
+    logic [SIZE_WIDTH-1:0] req_size;
+    logic [ADDR_WIDTH-1:0] req_addr;
+
+    logic                  req_toggle;
+    logic            [2:0] cdc_toggle;
+    logic                  cdc_request;
 
     // PHY interface: request
     logic [2-1:0]                 inf_req_valid;
@@ -88,19 +101,106 @@ module hyperram_phy_test #(
     logic [2-1:0][DATA_WIDTH-1:0] inf_rdt_data ;
 
 ///////////////////////////////////////////////////////////////////////////////
-// data interface
+// TCB interface
 ///////////////////////////////////////////////////////////////////////////////
 
-    // test interface read/write
+    // buffer read/write
     always_ff @(posedge clk)
     if (tcb_req_vld & tcb_req_rdy & tcb_req_adr[12]) begin
         if (tcb_req_wen) begin
             // write access
             buf_mem[tcb_req_adr[2+:SIZE_WIDTH]] <= tcb_req_wdt;
         end else begin
+            // read access
             buf_rdt <= buf_mem[tcb_req_adr[2+:SIZE_WIDTH]];
         end
     end
+
+    // TCB interface write access
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        req_brst <= '0;
+        req_read <= '0;
+        req_size <= '0;
+        req_addr <= '0;
+        req_toggle <= 1'b0;
+    end else begin
+        if (tcb_req_vld & tcb_req_rdy & tcb_req_wen) begin
+            if (tcb_req_adr[12] & ~tcb_req_adr[11]) begin
+                // PHY request registers
+                case (tcb_req_adr[3:2])
+                    2'b00:       req_addr <= tcb_req_wdt[ADDR_WIDTH-1:0];
+                    2'b01:       req_size <= tcb_req_wdt[SIZE_WIDTH-1:0];
+                    2'b10: begin req_brst <= tcb_req_wdt[0];
+                                 req_read <= tcb_req_wdt[1]; end
+                    2'b11: req_toggle <= ~req_toggle;
+                endcase
+            end
+        end
+    end
+
+    // TCB interface read access (registered)
+    always_ff @(posedge clk)
+    begin
+        if (tcb_req_vld & tcb_req_rdy & ~tcb_req_wen) begin
+            if (tcb_req_adr[12]) begin
+                if (~tcb_req_adr[11]) begin
+                    // PHY request registers
+                    case (tcb_req_adr[3:2])
+                        2'b00  : tcb_rsp_rdt_reg <= req_addr <= tcb_req_wdt[ADDR_WIDTH-1:0];
+                        2'b01  : tcb_rsp_rdt_reg <= req_size <= tcb_req_wdt[SIZE_WIDTH-1:0];
+                        2'b10  : tcb_rsp_rdt_reg <= {req_read, req_brst};
+                        2'b11  : tcb_rsp_rdt_reg <= req_toggle;
+                        default: tcb_rsp_rdt_reg <= 'x;
+                    endcase
+                end else begin
+                    tcb_rsp_rdt_reg <= ctl_rdata;
+                end
+            end 
+        end
+    end
+
+    // TCB request ready
+    assign tcb_req_rdy = tcb_req_adr[11] ? ctl_ready : 1'b1;
+
+    // TCB interface read access (combinational)
+    assign tcb_rsp_rdt = tcb_req_adr[12] ? tcb_rsp_rdt_reg : buf_rdt;
+
+    // request CDC
+    always_ff @(posedge phy_clk, posedge phy_rst)
+    if (phy_rst) begin
+        cdc_toggle <= '0;
+    end else begin
+        cdc_toggle <= {cdc_toggle[1:0], req_toggle};
+    end
+
+    assign cdc_request = ^cdc_toggle[2:1];
+
+    generate
+    for (genvar i=0; i<2; i++) begin: phy_req
+
+        always_ff @(posedge phy_clk, posedge phy_rst)
+        if (phy_rst) begin
+            inf_req_valid[i] <= 1'b0;
+            inf_req_brst [i] <= '0;
+            inf_req_read [i] <= '0;
+            inf_req_size [i] <= '0;
+            inf_req_addr [i] <= '0;
+        end else begin
+            inf_req_valid[i] <= cdc_request | (inf_req_valid[i] & ~inf_req_ready[i]);
+            inf_req_brst [i] <= req_brst;
+            inf_req_read [i] <= req_read;
+            inf_req_size [i] <= req_size;
+            inf_req_addr [i] <= req_addr;
+        end
+
+    end: phy_req
+    endgenerate
+
+
+///////////////////////////////////////////////////////////////////////////////
+// PHY data interface
+///////////////////////////////////////////////////////////////////////////////
 
     logic                  phy_clear;
 
@@ -141,70 +241,7 @@ module hyperram_phy_test #(
 
 
 ///////////////////////////////////////////////////////////////////////////////
-// control instance
-///////////////////////////////////////////////////////////////////////////////
-
-    logic                  req_brst;
-    logic                  req_read;
-    logic [SIZE_WIDTH-1:0] req_size;
-    logic [ADDR_WIDTH-1:0] req_addr;
-
-    logic                  req_toggle;
-    logic            [2:0] cdc_toggle;
-    logic                  cdc_request;
-
-    always_ff @(posedge clk, posedge rst)
-    if (rst) begin
-        req_brst <= '0;
-        req_read <= '0;
-        req_size <= '0;
-        req_addr <= '0;
-    end else begin
-        // PHY request registers
-        if (tcb_req_vld & tcb_req_rdy & tcb_req_wen & tcb_req_adr[ADDR_WIDTH+2]) begin
-            case (tcb_req_adr[3:2])
-                2'b00:       req_addr <= tcb_req_wdt[ADDR_WIDTH-1:0];
-                2'b01:       req_size <= tcb_req_wdt[SIZE_WIDTH-1:0];
-                2'b10: begin req_brst <= tcb_req_wdt[0];
-                             req_read <= tcb_req_wdt[1]; end
-                2'b11: req_toggle <= ~req_toggle;
-            endcase
-        end
-    end
-
-    // request CDC
-    always_ff @(posedge phy_clk, posedge phy_rst)
-    if (phy_rst) begin
-        cdc_toggle <= '0;
-    end else begin
-        cdc_toggle <= {cdc_toggle[1:0], req_toggle};
-    end
-
-    assign cdc_request = ^cdc_toggle[2:1];
-
-    generate
-    for (genvar i=0; i<2; i++) begin: phy_req
-
-        always_ff @(posedge phy_clk, posedge phy_rst)
-        if (phy_rst) begin
-            inf_req_valid[i] <= 1'b0;
-            inf_req_brst [i] <= '0;
-            inf_req_read [i] <= '0;
-            inf_req_size [i] <= '0;
-            inf_req_addr [i] <= '0;
-        end else begin
-            inf_req_valid[i] <= cdc_request | (inf_req_valid[i] & ~inf_req_ready[i]);
-            inf_req_brst [i] <= req_brst;
-            inf_req_read [i] <= req_read;
-            inf_req_size [i] <= req_size;
-            inf_req_addr [i] <= req_addr;
-        end
-
-    end: phy_req
-    endgenerate
-
-///////////////////////////////////////////////////////////////////////////////
-// control interface
+// PHY control interface
 ///////////////////////////////////////////////////////////////////////////////
 
     assign ctl_valid = tcb_req_vld & tcb_req_adr[12] & tcb_req_adr[11];
@@ -222,8 +259,8 @@ module hyperram_phy_test #(
         .SIZE_WIDTH      (SIZE_WIDTH)
     ) phy (
         // control interface (independent from system bus clock/reset)
-        .ctl_clk         (ctl_clk  ),
-        .ctl_rst         (ctl_rst  ),
+        .ctl_clk         (clk),
+        .ctl_rst         (rst),
         .ctl_valid       (ctl_valid),
         .ctl_ready       (ctl_ready),
         .ctl_write       (ctl_write),
@@ -231,8 +268,8 @@ module hyperram_phy_test #(
         .ctl_wdata       (ctl_wdata),
         .ctl_rdata       (ctl_rdata),
         // system clock/reset
-        .clk             (clk),
-        .rst             (rst),
+        .clk             (phy_clk),
+        .rst             (phy_rst),
         // PHY interface: request
         .inf_req_valid   (inf_req_valid),
         .inf_req_ready   (inf_req_ready),

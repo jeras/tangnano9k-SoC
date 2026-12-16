@@ -16,11 +16,11 @@ module hyperram_phy_test_tb #(
     initial
     begin
 `ifdef IVERILOG
-        $dumpfile("hyperram_phy_tb.fst");
+        $dumpfile("hyperram_phy_test_tb.fst");
         $dumpvars(0);
 `endif
 `ifdef QUESTA
-        $dumpfile("hyperram_phy_tb.vcd");
+        $dumpfile("hyperram_phy_test_tb.vcd");
         $dumpvars(0);
 `endif
     end
@@ -32,6 +32,9 @@ module hyperram_phy_test_tb #(
     localparam int unsigned ADR = 32;     // address width
     localparam int unsigned DAT = 32;     // data width
     localparam int unsigned BYT = DAT/8;  // byte enable width
+
+    // global set/reset
+    logic gsr_n = 1'b0;
 
     // system clock/reset
     logic           clk = 1'b0;
@@ -110,10 +113,12 @@ module hyperram_phy_test_tb #(
 
     // initialization to reset/idle
     initial begin
+        repeat(1) @(posedge clk);
+        gsr_n <= 1'b1;
         repeat(4) @(posedge clk);
-        rst = 1'b0;
+        rst <= 1'b0;
         repeat(4) @(posedge phy_clk);
-        phy_rst = 1'b0;
+        phy_rst <= 1'b0;
         repeat(8) @(posedge clk);
 
         $finish();
@@ -156,7 +161,7 @@ module hyperram_phy_test_tb #(
     );
 
     // Gowin global set/reset (active low)
-    GSR GSR (1'b0);
+    GSR GSR (gsr_n);
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM (psram) model instance
