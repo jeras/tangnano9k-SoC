@@ -83,7 +83,7 @@ module hyperram_phy_test_tb #(
         // start cycle
         tcb_req_vld <= 1'b1;
         tcb_req_wen <= write;
-        tcb_req_wen <= addr ;
+        tcb_req_adr <= addr ;
         tcb_req_byt <= '1;
         tcb_req_wdt <= wdata;
         do @(posedge clk);
@@ -91,7 +91,7 @@ module hyperram_phy_test_tb #(
         // return to idle
         tcb_req_vld <= 1'b0;
         tcb_req_wen <= 1'bx;
-        tcb_req_wen <= 'x;
+        tcb_req_adr <= 'x;
         tcb_req_byt <= 'x;
         tcb_req_wdt <= 'x;
         // sample read data
@@ -113,6 +113,9 @@ module hyperram_phy_test_tb #(
 
     // initialization to reset/idle
     initial begin
+        logic [DAT-1:0] wdt;
+        logic [DAT-1:0] rdt;
+
         repeat(1) @(posedge clk);
         gsr_n <= 1'b1;
         repeat(4) @(posedge clk);
@@ -120,6 +123,11 @@ module hyperram_phy_test_tb #(
         repeat(4) @(posedge phy_clk);
         phy_rst <= 1'b0;
         repeat(8) @(posedge clk);
+
+        for (int unsigned i=0; i<128; i++) begin
+            wdt = {2{i[15:00]}};
+            tcb_cycle(1'b1, i, wdt, rdt);
+        end
 
         $finish();
     end

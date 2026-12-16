@@ -156,7 +156,7 @@ module hyperram_phy_test #(
                 end else begin
                     tcb_rsp_rdt_reg <= ctl_rdata;
                 end
-            end 
+            end
         end
     end
 
@@ -238,7 +238,6 @@ module hyperram_phy_test #(
 
     end: buf_phy
     endgenerate
-
 
 ///////////////////////////////////////////////////////////////////////////////
 // PHY control interface
