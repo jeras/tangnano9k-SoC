@@ -10,24 +10,24 @@
 
 module hyperram_phy #(
     // controller configuration
-    parameter  int    CHANNELS             = 2,           // number of HyperRAM channels (1 or 2)
-    parameter  int    FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
+    parameter  int unsigned CHANNELS             = 2,           // number of HyperRAM channels (1 or 2)
+    parameter  int unsigned FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
     // HyperRAM configuration (parameter defaults are also HyperRAM device defaults)
 `ifdef IVERILOG
     parameter         DRIVE_STRENGTH       = "34ohm",
 `else
     parameter  string DRIVE_STRENGTH       = "34ohm",
 `endif
-    parameter  int    INITIAL_LATENCY      = 7,
-    parameter  bit    FIXED_LATENCY_ENABLE = 1'b1,
-    parameter  bit    HYBRID_BURST_ENABLE  = 1'b1,
-    parameter  int    BURST_LENGTH         = 32,
-    parameter  bit    MASTER_CLOCK_TYPE    = 1'b1,
+    parameter  int unsigned INITIAL_LATENCY      = 7,
+    parameter  bit          FIXED_LATENCY_ENABLE = 1'b1,
+    parameter  bit          HYBRID_BURST_ENABLE  = 1'b1,
+    parameter  int unsigned BURST_LENGTH         = 32,
+    parameter  bit          MASTER_CLOCK_TYPE    = 1'b1,
     // PYH interface parameters
-    parameter  int    SIZE_WIDTH           = $clog2(BURST_LENGTH),  // can be larger (max 4us at 85°C, 1us at 105°C
-    parameter  int    ADDR_WIDTH           = 32,
-    parameter  int    DATA_WIDTH           = 16,
-    localparam int    BYTE_WIDTH           = DATA_WIDTH/8
+    parameter  int unsigned SIZE_WIDTH           = $clog2(BURST_LENGTH),  // can be larger (max 4us at 85°C, 1us at 105°C
+    parameter  int unsigned ADDR_WIDTH           = 32,
+    parameter  int unsigned DATA_WIDTH           = 16,
+    localparam int unsigned BYTE_WIDTH           = DATA_WIDTH/8
     // NOTE: there are more detailed comments about parameters in the code below
 )(
     // control interface (separate clock domain)

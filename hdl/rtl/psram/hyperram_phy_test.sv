@@ -6,7 +6,17 @@
 // Licensed under CERN-OHL-P v2 or later
 ///////////////////////////////////////////////////////////////////////////////
 
+///////////////////////////////////////////////////////////////////////////////
+// | address range   | description |
+// |-----------------|-------------|
+// | `0x0000:0x0fff` | Data buffer. |
+// | `0x1000:0x1fff` | Test control registers. |
+// | `0x1800:0x18ff` | PHY control interface. |
+///////////////////////////////////////////////////////////////////////////////
+
 module hyperram_phy_test #(
+    parameter  int unsigned FREQUENCY = 81_000_000,  // PHY clock frequency (integer Hz units)
+    // TCB parameters
     parameter  int unsigned ADR = 32,    // address width
     parameter  int unsigned DAT = 32,    // data width
     localparam int unsigned BYT = DAT/8  // byte enable width
@@ -83,21 +93,21 @@ module hyperram_phy_test #(
 
     // test interface read/write
     always_ff @(posedge clk)
-    if (tcb_req_vld & tcb_req_rdy) begin
+    if (tcb_req_vld & tcb_req_rdy & tcb_req_adr[12]) begin
         if (tcb_req_wen) begin
             // write access
-            buf_mem[tcb_req_adr] <= tcb_req_wdt;
+            buf_mem[tcb_req_adr[2+:SIZE_WIDTH]] <= tcb_req_wdt;
         end else begin
-            buf_rdt <= buf_mem[tcb_req_adr];
+            buf_rdt <= buf_mem[tcb_req_adr[2+:SIZE_WIDTH]];
         end
     end
 
     logic                  phy_clear;
 
-    logic [ADDR_WIDTH-1:0] phy_address [0:2-1];
-    logic [ADDR_WIDTH-1:0] phy_next    [0:2-1];
-    logic                  phy_enable  [0:2-1];
-    logic                  phy_write   [0:2-1];
+    logic [SIZE_WIDTH-1:0] phy_index  [0:2-1];
+    logic [SIZE_WIDTH-1:0] phy_next   [0:2-1];
+    logic                  phy_enable [0:2-1];
+    logic                  phy_write  [0:2-1];
 
     // PHY interface read/write
     generate
@@ -108,22 +118,23 @@ module hyperram_phy_test #(
         if (phy_enable[i]) begin
             if (phy_write[i]) begin
                 // write access
-                buf_mem[phy_address[i]] <= inf_rdt_data[i];
+                buf_mem[phy_index[i]] <= inf_rdt_data[i];
             end else begin
-                inf_wdt_data[i] <= buf_mem[phy_address[i]];
+                inf_wdt_data[i] <= buf_mem[phy_index[i]];
             end
         end
 
-        // PHY domain buffer address incrementer
+        // PHY domain buffer index incrementer
         always_ff @(posedge phy_clk, posedge phy_rst)
         if (phy_rst) begin
-            phy_address[i] <= '0;
+            phy_index[i] <= '0;
         end else begin
-            if (phy_clear)  phy_address[i] <= '0;
-            else            phy_address[i] <= phy_next[i];
+            if (phy_clear)  phy_index[i] <= '0;
+            else            phy_index[i] <= phy_next[i];
         end
 
-        assign phy_next[i] = phy_address[i] + phy_write[i] ? (inf_wdt_valid & inf_wdt_ready) : (inf_rdt_strb);
+        // next index increment                             write stream                      read stream
+        assign phy_next[i] = phy_index[i] + phy_write[i] ? (inf_wdt_valid & inf_wdt_ready) : (inf_rdt_strb);
 
     end: buf_phy
     endgenerate
@@ -196,9 +207,9 @@ module hyperram_phy_test #(
 // control interface
 ///////////////////////////////////////////////////////////////////////////////
 
-    assign ctl_valid = tcb_req_vld & tcb_req_adr[];
+    assign ctl_valid = tcb_req_vld & tcb_req_adr[12] & tcb_req_adr[11];
     assign ctl_write = tcb_req_wen;
-    assign ctl_addr  = tcb_req_adr[ 7: 2];
+    assign ctl_addr  = tcb_req_adr[2+:6];
     assign ctl_wdata = tcb_req_wdt[15:00];
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -207,7 +218,8 @@ module hyperram_phy_test #(
 
     hyperram_phy #(
         // controller configuration
-        .FREQUENCY       (FREQUENCY)
+        .FREQUENCY       (FREQUENCY),
+        .SIZE_WIDTH      (SIZE_WIDTH)
     ) phy (
         // control interface (independent from system bus clock/reset)
         .ctl_clk         (ctl_clk  ),
@@ -241,12 +253,12 @@ module hyperram_phy_test #(
         .inf_rdt_cnt     (inf_rdt_cnt  ),
         .inf_rdt_data    (inf_rdt_data ),
         // HyperRAM
-        .O_psram_reset_n (psram_reset_n),
-        .O_psram_ck      (psram_ck     ),
-        .O_psram_ck_n    (psram_ck_n   ),
-        .O_psram_cs_n    (psram_cs_n   ),
-        .IO_psram_rwds   (psram_rwds   ),
-        .IO_psram_dq     (psram_dq     )
+        .O_psram_reset_n (O_psram_reset_n),
+        .O_psram_ck      (O_psram_ck     ),
+        .O_psram_ck_n    (O_psram_ck_n   ),
+        .O_psram_cs_n    (O_psram_cs_n   ),
+        .IO_psram_rwds   (IO_psram_rwds  ),
+        .IO_psram_dq     (IO_psram_dq    )
     );
 
 endmodule: hyperram_phy_test

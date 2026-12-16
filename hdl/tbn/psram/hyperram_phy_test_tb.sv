@@ -49,12 +49,12 @@ module hyperram_phy_test_tb #(
     logic              phy_clk = 1'b0;
     logic              phy_rst = 1'b1;
     // HyperRAM physical interface
-    logic [2-1:0]       O_psram_reset_n;
-    logic [2-1:0]       O_psram_ck;
-    logic [2-1:0]       O_psram_ck_n;
-    logic [2-1:0]       O_psram_cs_n;
-    logic [2-1:0]      IO_psram_rwds;
-    logic [2-1:0][7:0] IO_psram_dq;
+    wire  [2-1:0]       O_psram_reset_n;
+    wire  [2-1:0]       O_psram_ck;
+    wire  [2-1:0]       O_psram_ck_n;
+    wire  [2-1:0]       O_psram_cs_n;
+    wire  [2-1:0]      IO_psram_rwds;
+    wire  [2-1:0][7:0] IO_psram_dq;
 
 ///////////////////////////////////////////////////////////////////////////////
 // control interface
@@ -154,6 +154,9 @@ module hyperram_phy_test_tb #(
         .IO_psram_rwds    (IO_psram_rwds   ),
         .IO_psram_dq      (IO_psram_dq     )
     );
+
+    // Gowin global set/reset (active low)
+    GSR GSR (1'b0);
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM (psram) model instance
