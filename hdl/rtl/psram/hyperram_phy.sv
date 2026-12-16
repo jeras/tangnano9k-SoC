@@ -60,6 +60,7 @@ module hyperram_phy #(
     input  logic [CHANNELS-1:0]                 inf_rdt_pause,  // pause data strobes after ODDR delay (active clock stop)
     output logic [CHANNELS-1:0]                 inf_rdt_strb ,  // strobe read data word
     output logic [CHANNELS-1:0]                 inf_rdt_last ,  // marks last data word in the read stream
+    output logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_rdt_cnt  ,  // counter decrementing from request size to zero
     output logic [CHANNELS-1:0][DATA_WIDTH-1:0] inf_rdt_data ,  // read data (byte enable is ignored)
 
     // HyperRAM physical interface
@@ -713,7 +714,25 @@ module hyperram_phy #(
     assign inf_rdt_data[chn] = {sdr_dq_i_p, sdr_dq_i_n};
 
     // system bus read data pulse
+    // TODO: fsm_dat_read ends too early
     assign inf_rdt_strb[chn] = fsm_dat_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
+
+    logic [SIZE_WIDTH-0:0] inf_rdt_nxt;
+
+    always_ff @(negedge clk, posedge rst)
+    if (rst) begin
+        inf_rdt_cnt[chn] <= '0;
+    end else begin
+        if (inf_req_transfer) begin
+            inf_rdt_cnt[chn] <= inf_req_size;
+        end else begin
+            inf_rdt_cnt[chn] <= inf_rdt_nxt[SIZE_WIDTH-1:0];
+        end
+    end
+
+    assign inf_rdt_nxt = {1'b0, inf_rdt_cnt} - inf_rdt_strb[chn];
+
+    assign inf_rdt_last[chn] = inf_rdt_nxt[SIZE_WIDTH];
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM RESET# output

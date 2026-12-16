@@ -2,25 +2,25 @@
 
 module hyperram_phy_tb #(
     // controller configuration
-    parameter  int    CHANNELS             = 2,           // number of HyperRAM channels (1 or 2)
-//  parameter  int    FREQUENCY            = 83_000_000,
-    parameter  int    FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
+    parameter  int unsigned CHANNELS             = 2,           // number of HyperRAM channels (1 or 2)
+//  parameter  int unsigned FREQUENCY            = 83_000_000,
+    parameter  int unsigned FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
     // HyperRAM configuration (parameter defaults are also HyperRAM device defaults)
 `ifdef IVERILOG
-    parameter         DRIVE_STRENGTH       = "34ohm",
+    parameter               DRIVE_STRENGTH       = "34ohm",
 `else
-    parameter  string DRIVE_STRENGTH       = "34ohm",
+    parameter  string       DRIVE_STRENGTH       = "34ohm",
 `endif
-    parameter  int    INITIAL_LATENCY      = 4,
-    parameter  bit    FIXED_LATENCY_ENABLE = 1'b1,
-    parameter  bit    HYBRID_BURST_ENABLE  = 1'b1,
-    parameter  int    BURST_LENGTH         = 32,
-    parameter  bit    MASTER_CLOCK_TYPE    = 1'b1,
+    parameter  int unsigned INITIAL_LATENCY      = 4,
+    parameter  bit          FIXED_LATENCY_ENABLE = 1'b1,
+    parameter  bit          HYBRID_BURST_ENABLE  = 1'b1,
+    parameter  int unsigned BURST_LENGTH         = 32,
+    parameter  bit          MASTER_CLOCK_TYPE    = 1'b1,
     // PYH interface parameters
-    parameter  int    SIZE_WIDTH           = $clog2(BURST_LENGTH),  // can be larger
-    parameter  int    ADDR_WIDTH           = 32,
-    parameter  int    DATA_WIDTH           = 16,
-    localparam int    BYTE_WIDTH           = DATA_WIDTH/8
+    parameter  int unsigned SIZE_WIDTH           = $clog2(BURST_LENGTH),  // can be larger
+    parameter  int unsigned ADDR_WIDTH           = 32,
+    parameter  int unsigned DATA_WIDTH           = 16,
+    localparam int unsigned BYTE_WIDTH           = DATA_WIDTH/8
 );
 
     // write waveform file
@@ -76,7 +76,7 @@ module hyperram_phy_tb #(
         ctl_valid = 1'b0;
     end
 
-    // control interface task (write only)
+    // control interface task
     task ctl_cycle (
         input  logic          write,
         input  logic  [6-1:0] addr ,
@@ -128,6 +128,7 @@ module hyperram_phy_tb #(
     logic [CHANNELS-1:0]                 inf_rdt_pause;
     logic [CHANNELS-1:0]                 inf_rdt_strb ;
     logic [CHANNELS-1:0]                 inf_rdt_last ;
+    logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_rdt_cnt  ;
     logic [CHANNELS-1:0][DATA_WIDTH-1:0] inf_rdt_data ;
 
     // initialization to idle
@@ -291,9 +292,6 @@ module hyperram_phy_tb #(
     wire [CHANNELS-1:0][8-1:0] psram_dq;
     wire [CHANNELS-1:0]        psram_reset_n;
 
-    // Gowin global set/reset (active low)
-    GSR GSR (gsr_rst_n);
-
     hyperram_phy #(
         // controller configuration
         .CHANNELS             (CHANNELS ),
@@ -339,6 +337,7 @@ module hyperram_phy_tb #(
         .inf_rdt_strb    (inf_rdt_strb ),
         .inf_rdt_pause   (inf_rdt_pause),
         .inf_rdt_last    (inf_rdt_last ),
+        .inf_rdt_cnt     (inf_rdt_cnt  ),
         .inf_rdt_data    (inf_rdt_data ),
         // HyperRAM
         .O_psram_reset_n (psram_reset_n),
@@ -348,6 +347,9 @@ module hyperram_phy_tb #(
         .IO_psram_rwds   (psram_rwds   ),
         .IO_psram_dq     (psram_dq     )
     );
+
+    // Gowin global set/reset (active low)
+    GSR GSR (gsr_rst_n);
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM (psram) model instance
