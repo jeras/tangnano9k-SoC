@@ -15,13 +15,13 @@ module hyperram_phy_test_tb #(
     // write waveform file
     initial
     begin
-`ifdef IVERILOG
-        $dumpfile("hyperram_phy_test_tb.fst");
-        $dumpvars(0);
-`endif
 `ifdef QUESTA
         $dumpfile("hyperram_phy_test_tb.vcd");
         $dumpvars(0);
+`else
+        $dumpfile("hyperram_phy_test_tb.fst");
+        $dumpvars(0);
+        for (int unsigned i=0; i<8; i++) $dumpvars(0, DUT.buf_mem[i]);
 `endif
     end
 
@@ -29,7 +29,7 @@ module hyperram_phy_test_tb #(
 // system signals
 ///////////////////////////////////////////////////////////////////////////////
 
-    localparam int unsigned ADR = 32;     // address width
+    localparam int unsigned ADR = 13;     // address width
     localparam int unsigned DAT = 32;     // data width
     localparam int unsigned BYT = DAT/8;  // byte enable width
 
@@ -102,20 +102,30 @@ module hyperram_phy_test_tb #(
     endtask: tcb_cycle
 
     // control interface register addresses
-    localparam bit [6-1:0] CTL_STS_DLL     = 6'b10_0000;  // DLL control/status register
-    localparam bit [6-1:0] STS_DLY_DQ      = 6'b10_0001;  // IODELAY status register for DQ
-    localparam bit [6-1:0] CTL_STS_DLY     = 6'b10_0010;  // IODELAY control/status register
-    localparam bit [6-1:0] CTL_STS_CFG_IDN = 6'b10_0011;  // control/status registers for access to configuration/identification registers
+    localparam bit [13-1:0] CTL_STS_DLL     = 13'b1_1000_0010_0000;  // DLL control/status register
+    localparam bit [13-1:0] STS_DLY_DQ      = 13'b1_1000_0010_0001;  // IODELAY status register for DQ
+    localparam bit [13-1:0] CTL_STS_DLY     = 13'b1_1000_0010_0010;  // IODELAY control/status register
+    localparam bit [13-1:0] CTL_STS_CFG_IDN = 13'b1_1000_0010_0011;  // control/status registers for access to configuration/identification registers
+
+    // PHY data transfer command registers
+    localparam bit [13-1:0] PHY_ADDR    = 13'b1_0000_0000_0000;  // address
+    localparam bit [13-1:0] PHY_SIZE    = 13'b1_0000_0000_0100;  // size
+    localparam bit [13-1:0] PHY_TYPE    = 13'b1_0000_0000_1000;  // type (read/write, linear/burst)
+    localparam bit [13-1:0] PHY_CTL_STS = 13'b1_0000_0000_1100;  // start/running
 
 ///////////////////////////////////////////////////////////////////////////////
 // test sequence
 ///////////////////////////////////////////////////////////////////////////////
 
-    // initialization to reset/idle
+    localparam realtime CONFIGURATION_TIME = 150us;
+
     initial begin
+        logic [ 32-1:0] siz;
+        logic [ADR-1:0] adr;
         logic [DAT-1:0] wdt;
         logic [DAT-1:0] rdt;
 
+        // reset sequence
         repeat(1) @(posedge clk);
         gsr_n <= 1'b1;
         repeat(4) @(posedge clk);
@@ -124,11 +134,55 @@ module hyperram_phy_test_tb #(
         phy_rst <= 1'b0;
         repeat(8) @(posedge clk);
 
-        for (int unsigned i=0; i<128; i++) begin
-            wdt = {2{i[15:00]}};
-            tcb_cycle(1'b1, i, wdt, rdt);
-        end
+        // release reset on both PHY instances
+        @(posedge clk);
+        tcb_cycle(1'b1, CTL_STS_CFG_IDN, 16'h0003, rdt);
 
+        // wait for DLL lock
+        do  tcb_cycle(1'b0, CTL_STS_DLL, 'x, rdt);
+        while (~rdt[8]);
+        // stop the DLL from updating, so steps can be read out without metastability issues
+        wdt = '{9: 1'b0, 10: 1'b1, default: '0};
+        tcb_cycle(1'b1, CTL_STS_DLL, wdt, rdt);
+        // read DLL steps
+        tcb_cycle(1'b0, CTL_STS_DLL, 'x, rdt);
+        $display("INFO: DLL steps = 8'h%02h = 8'd%d", rdt[7:0], rdt[7:0]);
+
+        // HyperRAM configuration register write
+        #(CONFIGURATION_TIME);
+        repeat(2) @(posedge clk);
+        wdt = '0;
+        wdt[ 1: 0] = 2'b11;  // both devices out of reset
+        wdt[ 3: 2] = 2'b00;  // configuration table index 0 (write CR0)
+        wdt[ 5: 4] = 2'b11;  // configure both devices simultaneously
+        wdt[    8] = 1'b1 ;  // request configuration sequence
+        tcb_cycle(1'b1, CTL_STS_CFG_IDN, wdt, rdt);
+        do  tcb_cycle(1'b0, CTL_STS_CFG_IDN, 'x, rdt);
+        while (rdt[8]);      // poll for sequence to end
+        wdt[ 3: 2] = 2'b01;  // configuration table index 0 (write CR1)
+        tcb_cycle(1'b1, CTL_STS_CFG_IDN, wdt, rdt);
+        do  tcb_cycle(1'b0, CTL_STS_CFG_IDN, 'x, rdt);
+        while (rdt[8]);      // poll for sequence to end
+        repeat(2) @(posedge clk);
+        $display("INFO: finished writing HyperRAM CR1/CR2.");
+
+        // prepare burst data buffer contents
+        repeat(8) @(posedge clk);
+        siz = 128;
+        for (int unsigned i=0; i<siz; i++) begin
+            adr = {1'b0, i[10-1:0], 2'b00};
+            wdt = {2{i[15:00]}};
+            tcb_cycle(1'b1, adr, wdt, rdt);
+        end
+        repeat(8) @(posedge clk);
+
+        // write access sequence
+        tcb_cycle(1'b1, PHY_ADDR   ,    '0, rdt);  // address = 0x0
+        tcb_cycle(1'b1, PHY_SIZE   , siz-1, rdt);  // size
+        tcb_cycle(1'b1, PHY_TYPE   , 2'b00, rdt);  // linear read
+        tcb_cycle(1'b1, PHY_CTL_STS,  1'b1, rdt);  // start PHY transfer
+
+        repeat(1000) @(posedge clk);
         $finish();
     end
 

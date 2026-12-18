@@ -672,6 +672,8 @@ module hyperram_phy #(
     assign sdr_dq_o_p = sdr_mux_dq_2[15:08];
     assign sdr_dq_o_n = sdr_mux_dq_2[07:00];
 
+
+    // TODO: make sure there is no initial toggling
     // SDR: CS# (delayed by 2 clock periods)
     always_ff @(posedge clk, posedge rst)
     if (rst)  sdr_cs_dly <= '0;
@@ -679,7 +681,7 @@ module hyperram_phy #(
 
     // SDR: CS# (delayed by 1/2 clock periods)
     always_ff @(negedge clk, posedge rst)
-    if (rst)  sdr_cs_n <= 1'b0;
+    if (rst)  sdr_cs_n <= 1'b1;
     else      sdr_cs_n <= ~|sdr_cs_dly[3:1];
 
     // SDR: CK DQ RWDS
