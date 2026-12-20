@@ -1,3 +1,6 @@
 [submodule "TCB"]
 	path = TCB
 	url = git@github.com:jeras/TCB.git
+[submodule "R5P"]
+	path = R5P
+	url = git@github.com:jeras/rp32.git
