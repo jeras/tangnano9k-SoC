@@ -22,7 +22,7 @@ module tangnano9k_hyperram_phy_demo (
     output logic  [2-1:0]  O_psram_ck_n,
     output logic  [2-1:0]  O_psram_cs_n,
     inout  logic  [2-1:0] IO_psram_rwds,
-    inout  logic [15-1:0] IO_psram_dq
+    inout  logic [16-1:0] IO_psram_dq
 );
 
 ///////////////////////////////////////////////////////////////////////////////
