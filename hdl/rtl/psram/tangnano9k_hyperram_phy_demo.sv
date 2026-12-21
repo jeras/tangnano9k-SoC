@@ -1,24 +1,12 @@
 ////////////////////////////////////////////////////////////////////////////////
-// R5P mouse: SoC compatible for Tang Nano 9k development board
+// Tang Nano 9k SoC for testing the HyperRAM PHY
 //
-// NOTE: details on XPM libraries: ug953-vivado-7series-libraries.pdf
-////////////////////////////////////////////////////////////////////////////////
-// Copyright 2022 Iztok Jeras
+// Copyright 2026 Iztok Jeras <iztok.jeras@gmail.com>
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// Licensed under CERN-OHL-P v2 or later
 ///////////////////////////////////////////////////////////////////////////////
 
-module r5p_mouse_soc_comp_tangnano9k (
+module tangnano9k_hyperram_phy_demo (
     // 27MHz clock
     input  logic       XTAL_IN,
     // buttons
@@ -27,7 +15,14 @@ module r5p_mouse_soc_comp_tangnano9k (
     inout  logic [6:1] LED,
     // UART
     output logic       FPGA_TX,
-    input  logic       FPGA_RX
+    input  logic       FPGA_RX,
+    // HyperRAM
+    output logic  [2-1:0]  O_psram_reset_n,
+    output logic  [2-1:0]  O_psram_ck,
+    output logic  [2-1:0]  O_psram_ck_n,
+    output logic  [2-1:0]  O_psram_cs_n,
+    inout  logic  [2-1:0] IO_psram_rwds,
+    inout  logic [15-1:0] IO_psram_dq
 );
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -40,11 +35,13 @@ module r5p_mouse_soc_comp_tangnano9k (
 // local signals
 ////////////////////////////////////////////////////////////////////////////////
 
-    // clock
+    // clock/reset
     logic clk;
-
-    // reset synchronizer
     logic rst;
+
+    // HyperRAM clock/reset
+    logic phy_clk;
+    logic phy_rst;
 
     // GPIO
     logic [GPIO_DAT-1:0] gpio_o;
@@ -57,6 +54,47 @@ module r5p_mouse_soc_comp_tangnano9k (
 
     // TODO: use proper PLL
     assign clk = XTAL_IN;
+
+    rPLL #(
+        .FCLKIN           ("27"),
+        .DYN_IDIV_SEL     ("false"),
+        .IDIV_SEL         (6),
+        .DYN_FBDIV_SEL    ("false"),
+        .FBDIV_SEL        (42),
+        .DYN_ODIV_SEL     ("false"),
+        .ODIV_SEL         (4),
+        .PSDA_SEL         ("0000"),
+        .DYN_DA_EN        ("false"),
+        .DUTYDA_SEL       ("1000"),
+        .CLKOUT_FT_DIR    (1'b1),
+        .CLKOUTP_FT_DIR   (1'b1),
+        .CLKOUT_DLY_STEP  (0),
+        .CLKOUTP_DLY_STEP (0),
+        .CLKFB_SEL        ("internal"),
+        .CLKOUT_BYPASS    ("false"),
+        .CLKOUTP_BYPASS   ("false"),
+        .CLKOUTD_BYPASS   ("false"),
+        .DYN_SDIV_SEL     (2),
+        .CLKOUTD_SRC      ("CLKOUT"),
+        .CLKOUTD3_SRC     ("CLKOUT"),
+        .DEVICE           ("GW1NR-9C")
+    ) rpll_inst (
+        .CLKOUT   (phy_clk),
+        .LOCK     (lock),
+        .CLKOUTP  (),
+        .CLKOUTD  (),
+        .CLKOUTD3 (),
+        .RESET    (1'b0),
+        .RESET_P  (1'b0),
+        .CLKIN    (XTAL_IN),
+        .CLKFB    (1'b0),
+        .FBDSEL   (6'b000000),
+        .IDSEL    (6'b000000),
+        .ODSEL    (6'b000000),
+        .PSDA     (4'b0000),
+        .DUTYDA   (4'b0000),
+        .FDLY     (4'b0000)
+    );
 
 ///////////////////////////////////////////////////////////////////////////////
 // reset synchronizer
@@ -84,7 +122,18 @@ module r5p_mouse_soc_comp_tangnano9k (
 // R5P SoC instance
 ////////////////////////////////////////////////////////////////////////////////
 
-    r5p_mouse_soc_comp_top #(
+    logic phy_rst_r0;
+    logic phy_rst_r1;
+    
+    always_ff @(posedge phy_clk)
+    begin
+        phy_rst_r0 <= rst;
+        phy_rst_r1 <= phy_rst_r0;
+    end
+
+    assign phy_rst = phy_rst_r1;
+
+    tangnano9k_hyperram_phy_demo_top #(
         .GPIO_DAT  (GPIO_DAT),
         .FIFO_SIZ  (16),        // UART FIFO is based on Gowin RAM16SDP4
         .MEM_SIZ   (2**14)      // 16kB
@@ -98,7 +147,17 @@ module r5p_mouse_soc_comp_tangnano9k (
         .gpio_i    (gpio_i),
         // UART
         .uart_txd  (FPGA_TX),
-        .uart_rxd  (FPGA_RX)
+        .uart_rxd  (FPGA_RX),
+        // HyperRAM clock/reset
+        .phy_clk          (phy_clk),
+        .phy_rst          (phy_rst),        
+        // HyperRAM
+         .O_psram_reset_n ( O_psram_reset_n),
+         .O_psram_ck      ( O_psram_ck     ),
+         .O_psram_ck_n    ( O_psram_ck_n   ),
+         .O_psram_cs_n    ( O_psram_cs_n   ),
+        .IO_psram_rwds    (IO_psram_rwds   ),
+        .IO_psram_dq      (IO_psram_dq     )
     );
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -115,4 +174,4 @@ module r5p_mouse_soc_comp_tangnano9k (
     end
     endgenerate
 
-endmodule: r5p_mouse_soc_comp_tangnano9k
+endmodule: tangnano9k_hyperram_phy_demo

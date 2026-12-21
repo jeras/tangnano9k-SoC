@@ -26,12 +26,11 @@ module hyperram_phy_tb #(
     // write waveform file
     initial
     begin
-`ifdef IVERILOG
-        $dumpfile("hyperram_phy_tb.fst");
-        $dumpvars(0);
-`endif
 `ifdef QUESTA
         $dumpfile("hyperram_phy_tb.vcd");
+        $dumpvars(0);
+`else
+        $dumpfile("hyperram_phy_tb.fst");
         $dumpvars(0);
 `endif
     end

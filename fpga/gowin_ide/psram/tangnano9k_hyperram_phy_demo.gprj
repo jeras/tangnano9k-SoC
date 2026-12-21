@@ -5,6 +5,9 @@
     <Version>5</Version>
     <Device name="GW1NR-9C" pn="GW1NR-LV9QN88PC6/I5">gw1nr9c-004</Device>
     <FileList>
+        <File path="../../../R5P/hdl/rtl/mouse/r5p_mouse.sv" type="file.verilog" enable="1"/>
+        <File path="../../../TCB/hdl/rtl/comp_dev/gpio/tcb_comp_dev_gpio.sv" type="file.verilog" enable="1"/>
+        <File path="../../../TCB/hdl/rtl/comp_dev/uart/tcb_comp_dev_uart.sv" type="file.verilog" enable="1"/>
         <File path="../../../TCB/hdl/rtl/comp_lib/tcb_comp_lib_arbiter.sv" type="file.verilog" enable="1"/>
         <File path="../../../TCB/hdl/rtl/comp_lib/tcb_comp_lib_decoder.sv" type="file.verilog" enable="1"/>
         <File path="../../../TCB/hdl/rtl/comp_lib/tcb_comp_lib_demultiplexer.sv" type="file.verilog" enable="1"/>
@@ -19,11 +22,10 @@
         <File path="../../../TCB/hdl/rtl/dev/uart/tcb_dev_uart_fifo.sv" type="file.verilog" enable="1"/>
         <File path="../../../TCB/hdl/rtl/dev/uart/tcb_dev_uart_pkg.sv" type="file.verilog" enable="1"/>
         <File path="../../../TCB/hdl/rtl/dev/uart/tcb_dev_uart_ser.sv" type="file.verilog" enable="1"/>
-        <File path="../../../TCB/hdl/rtl/comp_dev/gpio/tcb_comp_dev_gpio.sv" type="file.verilog" enable="1"/>
-        <File path="../../../TCB/hdl/rtl/comp_dev/uart/tcb_comp_dev_uart.sv" type="file.verilog" enable="1"/>
-	<File path="../../../R5P/hdl/rtl/mouse/r5p_mouse.sv" type="file.verilog" enable="1"/>
-        <File path="../../../hdl/rtl/soc/r5p_mouse_soc_comp_top.sv" type="file.verilog" enable="1"/>
-        <File path="../../../hdl/rtl/fpga/gowin/tangnano9k_hyperram_phy_demo.sv" type="file.verilog" enable="1"/>
+        <File path="../../../hdl/rtl/psram/hyperram_phy.sv" type="file.verilog" enable="1"/>
+        <File path="../../../hdl/rtl/psram/hyperram_phy_test.sv" type="file.verilog" enable="1"/>
+        <File path="../../../hdl/rtl/psram/tangnano9k_hyperram_phy_demo.sv" type="file.verilog" enable="1"/>
+        <File path="../../../hdl/rtl/psram/tangnano9k_hyperram_phy_demo_top.sv" type="file.verilog" enable="1"/>
         <File path="tangnano9k_hyperram_phy_demo.cst" type="file.cst" enable="1"/>
         <File path="tangnano9k_hyperram_phy_demo.sdc" type="file.sdc" enable="1"/>
     </FileList>
