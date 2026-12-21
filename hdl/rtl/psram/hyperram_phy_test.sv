@@ -256,10 +256,11 @@ module hyperram_phy_test #(
     generate
     for (genvar i=0; i<2; i++) begin: buf_phy
 
-        logic [SIZE_WIDTH-1:0] phy_index ;
-        logic [SIZE_WIDTH-1:0] phy_next  ;
-        logic                  phy_inc_w ;
-        logic                  phy_inc_r ;
+        logic [SIZE_WIDTH-1:0] phy_index;
+        logic [SIZE_WIDTH-1:0] phy_next ;
+        logic                  phy_last ;
+        logic                  phy_inc_w;
+        logic                  phy_inc_r;
 
         // buffer read/write
         assign buf_phy_ena[i] = 1'b1;
@@ -285,11 +286,12 @@ module hyperram_phy_test #(
         if (phy_rst) begin
             inf_wdt_valid[i] <= 1'b0;
         end else begin
+            inf_wdt_last[i] <= phy_last;
             if (inf_wdt_last[i])  inf_wdt_valid[i] <= 1'b0;
             else if (cdc_request) inf_wdt_valid[i] <= 1'b1;
         end
 
-        assign inf_wdt_last[i] = phy_next == req_size;
+        assign phy_last = phy_next == req_size;
 
         // next index increment
         assign phy_inc_w = inf_wdt_valid[i] & inf_wdt_ready[i];
