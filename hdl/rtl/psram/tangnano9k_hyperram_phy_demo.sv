@@ -52,8 +52,15 @@ module tangnano9k_hyperram_phy_demo (
 // PLL
 ////////////////////////////////////////////////////////////////////////////////
 
-    // TODO: use proper PLL
-    assign clk = XTAL_IN;
+    CLKDIV #(
+        .DIV_MODE ("2"),
+        .GSREN    ("false")
+    ) clkdiv_inst (
+        .HCLKIN (XTAL_IN),
+        .RESETN (1'b0),
+        .CALIB  (1'b0),
+        .CLKOUT (clk)
+    );
 
     rPLL #(
         .FCLKIN           ("27"),
