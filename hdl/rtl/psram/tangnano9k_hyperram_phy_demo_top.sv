@@ -526,14 +526,14 @@ module tangnano9k_hyperram_phy_demo_top #(
         .clk          (clk),
         .rst          (rst),
         // TCB interface: request
-        .tcb_req_vld  (tcb_dmx_vld),
-        .tcb_req_rdy  (tcb_dmx_rdy),
-        .tcb_req_wen  (tcb_dmx_wen),
-        .tcb_req_adr  (tcb_dmx_adr),
-        .tcb_req_byt  (tcb_dmx_byt),
-        .tcb_req_wdt  (tcb_dmx_wdt),
+        .tcb_req_vld  (tcb_dmx_vld[2]),
+        .tcb_req_rdy  (tcb_dmx_rdy[2]),
+        .tcb_req_wen  (tcb_dmx_wen[2]),
+        .tcb_req_adr  (tcb_dmx_adr[2*ADR+:ADR]),
+        .tcb_req_byt  (tcb_dmx_byt[2*BYT+:BYT]),
+        .tcb_req_wdt  (tcb_dmx_wdt[2*DAT+:DAT]),
         // TCB interface: response
-        .tcb_rsp_rdt  (tcb_dmx_rdt),
+        .tcb_rsp_rdt  (tcb_dmx_rdt[2*DAT+:DAT]),
         // PHY clock/reset
         .phy_clk      (phy_clk),
         .phy_rst      (phy_rst),
@@ -546,6 +546,6 @@ module tangnano9k_hyperram_phy_demo_top #(
         .IO_psram_dq      (IO_psram_dq     )
     );
 
-    assign tcb_dmx_err = 1'b0;
+    assign tcb_dmx_err[2] = 1'b0;
 
 endmodule: tangnano9k_hyperram_phy_demo_top

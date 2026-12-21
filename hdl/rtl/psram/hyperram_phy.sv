@@ -80,7 +80,7 @@ module hyperram_phy #(
     localparam [15:15] CR0_DEEP_PD = 1'b1;  // normal operation (default)
 
     // drive strength
-    localparam [07:04] CR0_DRIVE = DRIVE_STRENGTH ==  "34ohm" ? 3'b000 :  // (default)
+    localparam [14:12] CR0_DRIVE = DRIVE_STRENGTH ==  "34ohm" ? 3'b000 :  // (default)
                                    DRIVE_STRENGTH == "115ohm" ? 3'b001 :
                                    DRIVE_STRENGTH ==  "67ohm" ? 3'b010 :
                                    DRIVE_STRENGTH ==  "46ohm" ? 3'b011 :
@@ -106,7 +106,7 @@ module hyperram_phy #(
                                                         : 1'b0;   // variable latency
 
     // hybrid burst enable
-    localparam [03:03] CR0_HYBRID = HYBRID_BURST_ENABLE ? 1'b1    // wrapped burst sequences in legacy wrapped burst manner (default)
+    localparam [02:02] CR0_HYBRID = HYBRID_BURST_ENABLE ? 1'b1    // wrapped burst sequences in legacy wrapped burst manner (default)
                                                         : 1'b0;   // wrapped burst sequences to follow hybrid burst sequencing
 
     // burst length
@@ -130,7 +130,7 @@ module hyperram_phy #(
     localparam [04:02] CR1_PARTIAL = 3'b000;  // full array 2 times (default)
 
     // distributed refresh interval
-    localparam [04:02] CR1_DISTRIBUTED = 2'b01;  // 4us (default)
+    localparam [01:00] CR1_DISTRIBUTED = 2'b01;  // 4us (default)
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM configuration/status interface
@@ -360,7 +360,7 @@ module hyperram_phy #(
 
     // CDC from interface domain to control domain
     always_ff @(posedge ctl_clk, posedge ctl_rst)
-    if (rst) begin
+    if (ctl_rst) begin
         ctl_rsp_tgl0 <= 1'b0;
         ctl_rsp_tgl1 <= 1'b0;
     end else begin
