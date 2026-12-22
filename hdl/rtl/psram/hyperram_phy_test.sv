@@ -118,7 +118,7 @@ module hyperram_phy_test #(
     DPB #(
         // port A
         .READ_MODE0  (1'b0),
-        .READ_MODE1  (1'b0),
+        .READ_MODE1  (1'b1),
         .WRITE_MODE0 (2'b00),
         .WRITE_MODE1 (2'b00),
         .BIT_WIDTH_0 (16),
@@ -278,8 +278,10 @@ module hyperram_phy_test #(
         if (phy_rst) begin
             phy_index <= '0;
         end else begin
-            if (phy_clear)  phy_index <= '0;
-            else            phy_index <= phy_next;
+            if (phy_inc_r | phy_inc_w) begin
+                if (phy_last)  phy_index <= '0;
+                else           phy_index <= phy_next;
+            end
         end
 
         always_ff @(posedge phy_clk, posedge phy_rst)
@@ -291,12 +293,14 @@ module hyperram_phy_test #(
             else if (cdc_request) inf_wdt_valid[i] <= 1'b1;
         end
 
-        assign phy_last = phy_next == req_size;
+//        assign phy_last = phy_next == req_size;
+        assign phy_last = phy_next[6];
 
         // next index increment
-        assign phy_inc_w = inf_wdt_valid[i] & inf_wdt_ready[i];
+//        assign phy_inc_w = inf_wdt_valid[i] & inf_wdt_ready[i];
+        assign phy_inc_w = inf_wdt_ready[i];
         assign phy_inc_r = inf_rdt_strb[i];
-        assign phy_next  = phy_index + (req_read ? phy_inc_r : phy_inc_w);
+        assign phy_next  = phy_index + 1;
 
         assign inf_rdt_pause[i] = 1'b0;
 
