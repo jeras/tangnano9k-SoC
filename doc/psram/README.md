@@ -1,6 +1,20 @@
 # PSRAM/HyperRAM PHY, controller and cache
 
+## Planning
 
+### Needed signals
+
+#### Command/Data paths
+
+##### Inputs
+
+##### Outputs
+
+#### Control paths
+
+##### Inputs
+
+##### Outputs
 
 ## References
 
