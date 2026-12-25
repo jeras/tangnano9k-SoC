@@ -4,7 +4,7 @@
 
 ### Needed signals
 
-#### Command/Data paths
+#### Command/address/data paths
 
 ##### Inputs
 
@@ -12,9 +12,28 @@
 
 #### Control paths
 
-##### Inputs
+##### Request
 
-##### Outputs
+* `inf_req_transfer = inf_req_valid & inf_req_ready` 
+* `ctl_`
+* `fsm_*_lat`
+
+##### Write data
+
+There is a wide range from just after the request through the AC phase to the end of the single latency.
+Therefore the write data can go through several pipeline stages, alleviating timing issues.
+
+* `inf_wdt_valid` can be asserted several clock cycles before the PHY is able to accept write data.
+  If the signal is not active during the write data phase, 
+* `inf_wdt_ready` 
+* `inf_wdt_last`
+* `inf_wdt_byte`
+* `inf_wdt_data`
+
+##### Read data
+
+
+* `
 
 ## References
 

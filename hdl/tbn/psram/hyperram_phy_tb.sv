@@ -130,11 +130,23 @@ module hyperram_phy_tb #(
     logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_rdt_cnt  ;
     logic [CHANNELS-1:0][DATA_WIDTH-1:0] inf_rdt_data ;
 
+    // request idle value
+    localparam logic INF_REQ_IDLE = 1'b0;
+
     // initialization to idle
     initial begin
         inf_req_valid = '0;
         inf_wdt_valid = '0;
         inf_rdt_pause = '0;
+        // request
+        inf_req_brst = '{default: {         1{INF_REQ_IDLE}}};
+        inf_req_read = '{default: {         1{INF_REQ_IDLE}}};
+        inf_req_size = '{default: {SIZE_WIDTH{INF_REQ_IDLE}}};
+        inf_req_addr = '{default: {ADDR_WIDTH{INF_REQ_IDLE}}};
+        // write data
+        inf_wdt_last = '{default: {         1{INF_REQ_IDLE}}};
+        inf_wdt_byte = '{default: {BYTE_WIDTH{INF_REQ_IDLE}}};
+        inf_wdt_data = '{default: {DATA_WIDTH{INF_REQ_IDLE}}};
     end
 
     // control interface task (read/write)
@@ -161,10 +173,10 @@ module hyperram_phy_tb #(
         while (~(inf_req_valid[chn] & inf_req_ready[chn]));
         // end request
         inf_req_valid[chn] <= 1'b0;
-        inf_req_brst [chn] <= 'x;
-        inf_req_read [chn] <= 'x;
-        inf_req_size [chn] <= 'x;
-        inf_req_addr [chn] <= 'x;
+        inf_req_brst [chn] <= {         1{INF_REQ_IDLE}};
+        inf_req_read [chn] <= {         1{INF_REQ_IDLE}};
+        inf_req_size [chn] <= {SIZE_WIDTH{INF_REQ_IDLE}};
+        inf_req_addr [chn] <= {ADDR_WIDTH{INF_REQ_IDLE}};
         // data transfer
         if (read) begin
             // read sequence
@@ -188,9 +200,9 @@ module hyperram_phy_tb #(
                 while (~(inf_wdt_valid[chn] & inf_wdt_ready[chn]));
             end
             inf_wdt_valid[chn] <= 1'b1;
-            inf_wdt_last [chn] <= 'x;
-            inf_wdt_byte [chn] <= 'x;
-            inf_wdt_data [chn] <= 'x;
+            inf_wdt_last [chn] <= {         1{INF_REQ_IDLE}};
+            inf_wdt_byte [chn] <= {BYTE_WIDTH{INF_REQ_IDLE}};
+            inf_wdt_data [chn] <= {DATA_WIDTH{INF_REQ_IDLE}};
         end
     endtask: phy_cycle
 
@@ -245,6 +257,7 @@ module hyperram_phy_tb #(
         tmp_cfg_wdata[ 3: 2] = 2'b00;  // configuration table index 0 (write CR0)
         tmp_cfg_wdata[ 5: 4] = 2'b11;  // configure both devices simultaneously
         tmp_cfg_wdata[    8] = 1'b1 ;  // request configuration sequence
+        tmp_cfg_wdata[11: 9] = 3'd7-1; // HyperRAM initial latency
         ctl_cycle(1'b1, CTL_STS_CFG_IDN, tmp_cfg_wdata, tmp_cfg_rdata);
         do  ctl_cycle(1'b0, CTL_STS_CFG_IDN, 'x, tmp_cfg_rdata);
         while (tmp_cfg_rdata[8]);      // poll for sequence to end
@@ -354,34 +367,34 @@ module hyperram_phy_tb #(
 // HyperRAM (psram) model instance
 ///////////////////////////////////////////////////////////////////////////////
 
-    generate
-    for (genvar chn=0; chn<CHANNELS; chn++) begin
-
 /*
-        W955D8MKY psram (
-            .resetb (psram_reset_n[chn]),
-            .clk    (psram_ck     [chn]),
-            .clk_n  (psram_ck_n   [chn]),
-            .ceb    (psram_cs_n   [chn]),
-            .adq    (psram_dq     [chn]),
-            .rwds   (psram_rwds   [chn]),
+        W955D8MKY psram [1:0] (
+            .resetb (psram_reset_n),
+            .clk    (psram_ck     ),
+            .clk_n  (psram_ck_n   ),
+            .ceb    (psram_cs_n   ),
+            .adq    (psram_dq     ),
+            .rwds   (psram_rwds   ),
             .VCC    (1'b1),
             .VSS    (1'b0)
         );
 */
 
 /*
-        w955d8mbya_die #(
+        w955d8mbya_die [1:0] #(
             .DIE (0)
         ) psram (
-            .ck      (psram_ck     [chn]),
-            .ck_n    (psram_ck_n   [chn]),
-            .cs_n    (psram_cs_n   [chn]),
-            .reset_n (psram_reset_n[chn]),
-            .dq      (psram_dq     [chn]),
-            .rwds    (psram_rwds   [chn])
+            .ck      (psram_ck     ),
+            .ck_n    (psram_ck_n   ),
+            .cs_n    (psram_cs_n   ),
+            .reset_n (psram_reset_n),
+            .dq      (psram_dq     ),
+            .rwds    (psram_rwds   )
         );
 */
+
+    generate
+    for (genvar chn=0; chn<CHANNELS; chn++) begin: psram
 
         s27kl0642 psram (
     	    .DQ7      (psram_dq     [chn][7]),
@@ -399,7 +412,7 @@ module hyperram_phy_tb #(
     	    .RESETNeg (psram_reset_n[chn])
         );
 
-    end
+    end: psram
     endgenerate
 
 endmodule: hyperram_phy_tb

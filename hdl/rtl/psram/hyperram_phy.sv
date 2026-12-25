@@ -205,6 +205,9 @@ module hyperram_phy #(
     logic [CHANNELS-1:0]        ctl_cfg_select;   // request enable
     logic               [2-1:0] ctl_cfg_index;    // request table index
 
+    // timing settings
+    logic               [3-1:0] ctl_tmg_latency;  // latency-1 (AC to data stream)
+
     // configuration write/read request/response CDC (clock domain crossing)
     logic ctl_req_tgl;
     logic ctl_req_tgl0;
@@ -285,7 +288,8 @@ module hyperram_phy #(
             end
             // CTL_STS_CFG_IDN (control/status registers for access to configuration/identification registers)
             6'b10_??11: begin
-                ctl_req_tgl <= ctl_req_tgl ^ ctl_wdata[8];
+                ctl_tmg_latency    <= ctl_wdata[11:09];
+                ctl_req_tgl        <= ctl_wdata[    8] ^ ctl_req_tgl;
                 ctl_cfg_read   [1] <= ctl_wdata[    7];
                 ctl_cfg_read   [0] <= ctl_wdata[    6];
                 ctl_cfg_select [1] <= ctl_wdata[    5];
@@ -335,7 +339,8 @@ module hyperram_phy #(
             end
             // CTL_STS_CFG_IDN (control/status registers for access to configuration/identification registers)
             6'b10_??11: begin
-                ctl_rdata[15: 9] = '0;
+                ctl_rdata[15:12] = '0;
+                ctl_rdata[11: 9] = ctl_tmg_latency;
                 ctl_rdata[    8] = ctl_rsp_busy;
                 ctl_rdata[    7] = ctl_cfg_read   [1];
                 ctl_rdata[    6] = ctl_cfg_read   [0];
@@ -422,7 +427,12 @@ module hyperram_phy #(
 //    assign fsm_cfg_dq = cfg_req_mem[{ctl_cfg_index, fsm_cfg_cnt}];
     // TODO: this register delay must be accounted for in the state machine
     always_ff @(posedge clk)
-    fsm_cfg_dq <= cfg_req_mem[{ctl_cfg_index, fsm_cfg_cnt}];
+    if (fsm_cfg_cycle) begin
+        fsm_cfg_dq <= cfg_req_mem[{ctl_cfg_index, fsm_cfg_cnt}];
+    end else begin
+        fsm_cfg_dq <= 16'h00_00;
+    end
+
 
 ///////////////////////////////////////////////////////////////////////////////
 // clock DLL
@@ -477,14 +487,13 @@ module hyperram_phy #(
     for (genvar chn=0; chn<CHANNELS; chn++) begin: channel
 
 ///////////////////////////////////////////////////////////////////////////////
-// timing parameters/signals
+// CS (chip select) timing
 ///////////////////////////////////////////////////////////////////////////////
 
-    //
-    logic                   fsm_sdr_cycle;  // active CS cycle
-    logic                   fsm_sdr_idle;   // idle again after some clock periods
-    logic [T_RWR_WIDTH-1:0] fsm_sdr_rwr_cnt;
-    logic [T_RWR_WIDTH-0:0] fsm_sdr_rwr_nxt;
+    logic                   fsm_sel_cycle;  // active CS cycle
+    logic                   fsm_sel_idle;   // idle again after some clock periods
+    logic [T_RWR_WIDTH-1:0] fsm_sel_rwr_cnt;
+    logic [T_RWR_WIDTH-0:0] fsm_sel_rwr_nxt;
 
 ///////////////////////////////////////////////////////////////////////////////
 // interface data read/write FSM
@@ -492,22 +501,31 @@ module hyperram_phy #(
 
     // system bus signals
     wire           inf_req_transfer;
+    logic          fsm_req_read ;  // registered value of interface read
 
-    // FSM signals
-    logic          fsm_req_read ;
-    logic          fsm_dat_cycle;
-    logic          fsm_dat_ac   ;
-    logic          fsm_dat_read ;
-    logic          fsm_dat_write;
+    // FSM phases (driving PHY SDR logic)
+    logic          fsm_pha_cycle;  // cycle combining all phases
+    logic  [1-1:0] fsm_pha_cnt  ;  // phase counter register
+    logic          fsm_pha_last ;  // phase counter last (reached zero)
+    logic          fsm_pha_ac   ;  // AC phase
+    logic  [3-1:0] fsm_pha_acdly;  // delayed end of AC phase used for sampling RWDS
+    logic          fsm_pha_read ;  // read phase
+    logic          fsm_pha_write;  // write phase
+
+    // FSM signals for counting latency
     logic          fsm_lat_cycle;  // latency cycle
-    logic  [4-1:0] fsm_lat_cnt  ;  // latency counter
-    logic          fsm_lat_last ;  // latency last
-    logic  [8-1:0] fsm_rdt_cnt  ;  // read data counter
-    logic  [8-0:0] fsm_rdt_next ;  // read data counter next
-    logic          fsm_rdt_last ;  // read data counter last
-    logic          fsm_dat_rwds ;
-    logic          fsm_dat_extended;
+    logic          fsm_lat_rwds ;  // latency extended RWDS
+    logic          fsm_lat_ext  ;  // latency extended register
+    logic  [3-1:0] fsm_lat_cnt  ;  // latency counter
+    logic  [3-0:0] fsm_lat_next ;  // latency counter next
+    logic          fsm_lat_last ;  // latency counter last
 
+    // FSM signals for counting read data stream packet length
+    logic  [8-1:0] fsm_rdt_cnt  ;  // read data counter
+    logic  [8-0:0] fsm_rdt_next ;  // read data counter next (decremented)
+    logic          fsm_rdt_last ;  // read data counter last (reached zero)
+
+    // AC (address-control) combinational/registered signals
     logic [48-1:0] inf_req_ac_cmb;  // address-control [47:0] combinational
     logic [32-1:0] fsm_req_ac_reg;  // address-control [31:0] shift register
 
@@ -515,29 +533,82 @@ module hyperram_phy #(
     always_ff @(posedge clk, posedge rst)
     if (rst) begin
         // FSM
-        fsm_dat_cycle    <= 1'b0;
-        fsm_req_read     <= 1'b0;
-        fsm_dat_ac       <= 1'b0;
-        fsm_dat_read     <= 1'b0;
-        fsm_dat_write    <= 1'b0;
-        fsm_lat_cycle    <= 1'b0;
-        fsm_lat_cnt      <= 0;
-        fsm_rdt_cnt      <= 0;
-        fsm_dat_extended <= 1'b0;
-        fsm_req_ac_reg   <= '0;
+        fsm_req_read   <= 1'b0;
+        fsm_pha_cycle  <= 1'b0;
+        fsm_pha_cnt    <= '0;
+        fsm_pha_ac     <= 1'b0;
+        fsm_pha_acdly  <= '0;
+        fsm_pha_read   <= 1'b0;
+        fsm_pha_write  <= 1'b0;
+        fsm_lat_cycle  <= 1'b0;
+        fsm_lat_cnt    <= '0;
+        fsm_lat_ext    <= 1'b0;
+        fsm_rdt_cnt    <= '0;
+        fsm_req_ac_reg <= '0;
     end else begin
-        // sample RWDS to see if additional latency is requested
-        if (fsm_lat_cnt == 6)  fsm_dat_extended <= fsm_dat_rwds;
 
+        // copy read from interface request
         if (inf_req_transfer) begin
-            // start cycle
-            fsm_dat_cycle  <= 1'b1;
+            fsm_req_read   <= inf_req_read[chn];
+        end
+
+        // delayed end of AC phase used for sampling RWDS
+        // TODO: study whether the sampling delay should depend on ctl_tmg_latency
+        fsm_pha_acdly <= {fsm_pha_acdly[1:0], fsm_pha_ac & ~|fsm_pha_cnt};
+
+        // sample RWDS to see if additional latency is requested
+        // TODO: study whether the sampling delay should depend on ctl_tmg_latency
+        if (fsm_lat_ext & fsm_lat_last) begin
+            fsm_lat_ext <= 1'b0;
         end else begin
-            // end cycle
-            if (fsm_rdt_last | inf_wdt_last[chn]) begin
-                fsm_dat_cycle <= 1'b0;
+            if (fsm_pha_acdly[1]) begin
+                fsm_lat_ext <= fsm_lat_rwds;
             end
         end
+
+        // full transfer cycle (AC + latency + write/read)
+        if (inf_req_transfer) begin
+            fsm_pha_cycle  <= 1'b1;
+        end else begin
+            if (fsm_rdt_last | inf_wdt_last[chn]) begin
+                fsm_pha_cycle <= 1'b0;
+            end
+        end
+
+        // phase counter
+        if (inf_req_transfer) begin
+            fsm_pha_cnt <= 1'b1;
+        end else begin
+            fsm_pha_cnt <= 1'b0;
+        end
+
+        // AC phase
+        if (inf_req_transfer) begin
+            fsm_pha_ac <= 1'b1;
+        end else begin
+            if (fsm_pha_cnt == 1'b0) begin
+                fsm_pha_ac <= 1'b0;
+            end
+        end
+
+        // latency phase
+        if ((fsm_pha_cnt == 1'b0) & fsm_pha_ac) begin
+            fsm_lat_cycle <= 1'b1;
+        end else begin
+            if (fsm_lat_last & ~fsm_lat_ext) begin
+                fsm_lat_cycle <= 1'b0;
+            end
+        end
+
+        // latency counter
+        if ((fsm_pha_cnt == 1'b0) & fsm_pha_ac | (fsm_lat_last & fsm_lat_ext)) begin
+            fsm_lat_cnt <= ctl_tmg_latency;
+        end else begin
+            if (~fsm_lat_last) begin
+                fsm_lat_cnt <= fsm_lat_next;
+            end
+        end
+
         // registered part of AC
         if (inf_req_transfer) begin
             fsm_req_ac_reg[31:00] <=  inf_req_ac_cmb[31:00];
@@ -545,69 +616,36 @@ module hyperram_phy #(
             fsm_req_ac_reg[31:00] <= {fsm_req_ac_reg[15:00], 16'h0000};
         end
 
-        // IDLE
-        if (inf_req_transfer) begin
-            // start cycle
-            fsm_dat_ac     <= 1'b1;
-            fsm_lat_cycle  <= 1'b1;
-            fsm_lat_cnt    <=  'd1;
-            // copy values from interface request
-            fsm_req_read   <= inf_req_read[chn];
-            if (inf_req_read[chn]) begin
-                fsm_rdt_cnt    <= inf_req_size[chn];
+        // write phase
+        if (fsm_lat_last & ~fsm_lat_ext & ~fsm_req_read & fsm_lat_cycle) begin
+            fsm_pha_write <= 1'b1;
+        end else begin
+            if (inf_wdt_last & inf_wdt_ready) begin
+                fsm_pha_write <= 1'b0;
             end
         end
-        // CYCLE
-        else begin
-            if (fsm_lat_last) begin
-                fsm_lat_cycle <= 1'b0;
-                fsm_lat_cnt <= 0;
-            end else begin
-                fsm_lat_cnt <= fsm_lat_cnt + fsm_lat_cycle;
-            end
 
-            if (fsm_lat_cnt == 2)  fsm_dat_ac <= 1'b0;
-
-            // before read data becomes valid, copy ...
-            if (fsm_lat_last) begin
-                fsm_dat_write <= ~fsm_req_read;
-                fsm_dat_read  <=  fsm_req_read;
-            end else begin
-                if (fsm_dat_write & inf_wdt_last[chn]) begin
-                    fsm_dat_write <= 1'b0;
-                end
-                if (fsm_dat_read  & fsm_rdt_last) begin
-                    fsm_dat_read  <= 1'b0;
-                end
-                fsm_rdt_cnt <= fsm_rdt_next;
+        // read phase
+        if (fsm_lat_last & ~fsm_lat_ext & fsm_req_read & fsm_lat_cycle) begin
+            fsm_pha_read <= 1'b1;
+        end else begin
+            if (inf_rdt_last) begin
+                fsm_pha_read <= 1'b0;
             end
+        end
+
+        // read stream counter
+        if (fsm_lat_last & ~fsm_lat_ext & fsm_req_read) begin
+            fsm_rdt_cnt <= inf_req_size[chn];
+        end else begin
+            fsm_rdt_cnt <= fsm_rdt_next;
         end
     end
 
-    logic fsm_lat_last1;
-    logic fsm_lat_last2;
+    assign fsm_lat_next = {1'b0, fsm_lat_cnt} - 'd1;
+    assign fsm_lat_last = fsm_lat_next[3];
 
-    assign fsm_lat_last1 = (fsm_lat_cnt == 1+INITIAL_LATENCY*1);
-    assign fsm_lat_last2 = (fsm_lat_cnt == 1+INITIAL_LATENCY*2);
-
-    // FSM last
-//  generate
-    if (INITIAL_LATENCY == 4) begin
-        always_comb
-        begin
-            fsm_lat_last = ~fsm_dat_rwds     & fsm_lat_last1
-                         |  fsm_dat_extended & fsm_lat_last2;
-        end
-    end else begin
-        always_comb
-        begin
-            fsm_lat_last = ~fsm_dat_extended & fsm_lat_last1
-                         |  fsm_dat_extended & fsm_lat_last2;
-        end
-    end
-//  endgenerate
-
-    assign fsm_rdt_next = {1'b0, fsm_rdt_cnt} - fsm_dat_read;
+    assign fsm_rdt_next = {1'b0, fsm_rdt_cnt} - fsm_pha_read;
     assign fsm_rdt_last = fsm_rdt_next[8];
 
 
@@ -623,21 +661,21 @@ module hyperram_phy #(
 
     always_ff @(posedge clk, posedge rst)
     if (rst) begin
-        fsm_sdr_rwr_cnt <= '0;
+        fsm_sel_rwr_cnt <= '0;
     end else begin
-        if (fsm_sdr_cycle) begin
-            fsm_sdr_rwr_cnt <= T_RWR_LENGTH-1;
-        end else if (~fsm_sdr_idle) begin
-            fsm_sdr_rwr_cnt <= fsm_sdr_rwr_nxt;
+        if (fsm_sel_cycle) begin
+            fsm_sel_rwr_cnt <= T_RWR_LENGTH-1;
+        end else if (~fsm_sel_idle) begin
+            fsm_sel_rwr_cnt <= fsm_sel_rwr_nxt;
         end
     end
 
-    assign fsm_sdr_rwr_nxt = {1'b0, fsm_sdr_rwr_cnt} - 'd1;
+    assign fsm_sel_rwr_nxt = {1'b0, fsm_sel_rwr_cnt} - 'd1;
 
-    // FSM is active during a fsm_dat_cycle and its start
-    assign fsm_sdr_cycle = fsm_cfg_cycle[chn] | inf_req_transfer | fsm_dat_cycle;
+    // FSM is active during a fsm_pha_cycle and its start
+    assign fsm_sel_cycle = fsm_cfg_cycle[chn] | inf_req_transfer | fsm_pha_cycle;
 
-    assign fsm_sdr_idle = fsm_sdr_rwr_nxt[T_RWR_WIDTH];
+    assign fsm_sel_idle = fsm_sel_rwr_nxt[T_RWR_WIDTH];
 
 ///////////////////////////////////////////////////////////////////////////////
 // SDR (single data rate) logic
@@ -649,6 +687,7 @@ module hyperram_phy #(
     logic [16-1:0] sdr_mux_dq_2;
 
     logic [3:0] sdr_cs_dly;
+    logic       sdr_cs_dly_n;
 
     // DDR input/output signals
     logic         sdr_ck_e;
@@ -666,22 +705,22 @@ module hyperram_phy #(
     wire  [8-1:0] sdr_dq_i_n;
 
     // RWDS
-    assign sdr_rwds_o_p = ~inf_wdt_byte[chn][0] & fsm_dat_write;
-    assign sdr_rwds_o_n = ~inf_wdt_byte[chn][1] & fsm_dat_write;
+    assign sdr_rwds_o_p = ~inf_wdt_byte[chn][0] & fsm_pha_write;
+    assign sdr_rwds_o_n = ~inf_wdt_byte[chn][1] & fsm_pha_write;
 
-    assign fsm_dat_rwds = sdr_rwds_i_n;
+    assign fsm_lat_rwds = sdr_rwds_i_n;
 
 //    // DQ multiplexer
 //    //                                         configuration         : AC (combinational)
 //    assign sdr_mux_dq_0 = fsm_cfg_cycle[chn] ? fsm_cfg_dq            : inf_req_ac_cmb[47:32];
-//    assign sdr_mux_dq_1 = fsm_dat_ac         ? fsm_req_ac_reg[31:16] : {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
+//    assign sdr_mux_dq_1 = fsm_pha_ac         ? fsm_req_ac_reg[31:16] : {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
 //    //                                         AC (shift register)   : write data
 //
-//    assign sdr_mux_dq_2 = fsm_dat_cycle ? sdr_mux_dq_1 : sdr_mux_dq_0;
+//    assign sdr_mux_dq_2 = fsm_pha_cycle ? sdr_mux_dq_1 : sdr_mux_dq_0;
 
 //    // second approach
 //    assign sdr_mux_dq_2 = fsm_cfg_cycle[chn] ? sdr_mux_dq_1 : inf_req_ac_cmb[47:32];
-//    assign sdr_mux_dq_1 = fsm_dat_ac ? fsm_cfg_dq | fsm_req_ac_reg[31:16] : {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
+//    assign sdr_mux_dq_1 = fsm_pha_ac ? fsm_cfg_dq | fsm_req_ac_reg[31:16] : {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
 
     // third approach, just OR them together
     assign sdr_mux_dq_2 = fsm_cfg_dq | inf_req_ac_cmb[47:32] | fsm_req_ac_reg[31:16] | {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
@@ -694,23 +733,24 @@ module hyperram_phy #(
     // SDR: CS# (delayed by 2 clock periods)
     always_ff @(posedge clk, posedge rst)
     if (rst) begin
-        sdr_cs_dly <= '0;
+        sdr_cs_dly   <= '0;
+        sdr_cs_dly_n <= 1'b1;
     end else begin
-        sdr_cs_dly[0] <= fsm_sdr_cycle;
+        sdr_cs_dly[0] <= fsm_cfg_cycle[chn] | fsm_pha_cycle;
         sdr_cs_dly[1] <= sdr_cs_dly[0];
         sdr_cs_dly[2] <= sdr_cs_dly[1];
-        sdr_cs_dly[3] <= sdr_cs_dly[2] | fsm_sdr_cycle;
+        sdr_cs_dly_n  <= ~(sdr_cs_dly[2] | fsm_pha_cycle);
     end
 
     // SDR: CS# (delayed by 1/2 clock periods)
     always_ff @(negedge clk, posedge rst)
     if (rst)  sdr_cs_n <= 1'b1;
-    else      sdr_cs_n <= sdr_cs_dly[3];
+    else      sdr_cs_n <= sdr_cs_dly_n;
 
     // SDR: CK DQ RWDS
-    assign sdr_ck_e   =  fsm_sdr_cycle;
-    assign sdr_dq_t   = ~(fsm_cfg_cycle[chn] | inf_req_transfer | fsm_dat_ac | fsm_dat_write);
-    assign sdr_rwds_t = ~(~fsm_req_read & fsm_lat_last | fsm_dat_write);
+    assign sdr_ck_e   =  fsm_sel_cycle;
+    assign sdr_dq_t   = ~(fsm_cfg_cycle[chn] | inf_req_transfer | fsm_pha_ac | fsm_pha_write);
+    assign sdr_rwds_t = ~(~fsm_req_read & fsm_lat_last & fsm_lat_cycle & ~fsm_lat_ext | fsm_pha_write);
 
 //    // delayed output enable
 //    logic         sdr_dq_t_dly;
@@ -731,16 +771,16 @@ module hyperram_phy #(
 
     assign inf_req_transfer = inf_req_valid[chn] & inf_req_ready[chn];
 
-    assign inf_req_ready[chn] = ~fsm_dat_cycle & fsm_sdr_idle;
+    assign inf_req_ready[chn] = ~fsm_pha_cycle & fsm_sel_idle;
 
-    assign inf_wdt_ready[chn] = fsm_dat_write;
+    assign inf_wdt_ready[chn] = fsm_pha_write;
 
     // system bus read data
     assign inf_rdt_data[chn] = {sdr_dq_i_p, sdr_dq_i_n};
 
     // system bus read data pulse
-    // TODO: fsm_dat_read ends too early
-    assign inf_rdt_strb[chn] = fsm_dat_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
+    // TODO: fsm_pha_read ends too early
+    assign inf_rdt_strb[chn] = fsm_pha_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
 
     logic [SIZE_WIDTH-0:0] inf_rdt_nxt;
 
