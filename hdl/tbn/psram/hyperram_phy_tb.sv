@@ -259,7 +259,7 @@ module hyperram_phy_tb #(
         tmp_cfg_wdata[ 3: 2] = 2'b00;  // configuration table index 0 (write CR0)
         tmp_cfg_wdata[ 5: 4] = 2'b11;  // configure both devices simultaneously
         tmp_cfg_wdata[    8] = 1'b1 ;  // request configuration sequence
-        tmp_cfg_wdata[11: 9] = 3'd7-1; // HyperRAM initial latency
+        tmp_cfg_wdata[11: 9] = INITIAL_LATENCY-1; // HyperRAM initial latency
         ctl_cycle(1'b1, CTL_STS_CFG_IDN, tmp_cfg_wdata, tmp_cfg_rdata);
         do  ctl_cycle(1'b0, CTL_STS_CFG_IDN, 'x, tmp_cfg_rdata);
         while (tmp_cfg_rdata[8]);      // poll for sequence to end

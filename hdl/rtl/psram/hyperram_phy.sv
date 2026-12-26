@@ -230,7 +230,7 @@ module hyperram_phy #(
     // write to configuration request memory (big endian)
     always_ff @(posedge ctl_clk)
     if (ctl_transfer & ctl_write) begin
-        if (ctl_addr[5:4]) begin
+        if (~|ctl_addr[5:4]) begin
             cfg_req_mem[ctl_addr[3:0]] <= ctl_wdata;
         end
     end
@@ -385,38 +385,40 @@ module hyperram_phy #(
 // configuration write request/status FSM
 ///////////////////////////////////////////////////////////////////////////////
 
-    logic [CHANNELS-1:0]        fsm_cfg_start;
-    logic [CHANNELS-1:0]        fsm_cfg_cycle;
-    logic                       fsm_cfg_last;
-    logic               [2-1:0] fsm_cfg_cnt;       // cycle counter
+    logic                        fsm_cfg_start;
+    logic                        fsm_cfg_seq;
+    logic                        fsm_cfg_last;
+    logic                [2-1:0] fsm_cfg_cnt;       // cycle counter
+    logic               [16-1:0] fsm_cfg_rdt;
 
     // FSM configuration signals
-    logic [16-1:0] fsm_cfg_dq;
+    logic               [16-1:0] fsm_cfg_dq;
+    logic [CHANNELS-1:0]         fsm_cfg_cycle;
 
     always_ff @(posedge clk, posedge rst)
     if (rst) begin
         fsm_cfg_start <= '0;
     end else begin
-        fsm_cfg_start <= ctl_cfg_select & {CHANNELS{ctl_req_tgl1 ^ ctl_req_tgl2}};
+        fsm_cfg_start <= ctl_req_tgl1 ^ ctl_req_tgl2;
     end
 
     // configuration FSM
     always_ff @(posedge clk, posedge rst)
     if (rst) begin
-        fsm_cfg_cycle <= '0;
+        fsm_cfg_seq   <= '0;
         fsm_cfg_cnt   <= 2'd0;
         ctl_rsp_tgl   <= 1'b0;
     end else begin
         // IDLE
-        if (~fsm_cfg_cycle) begin
-            fsm_cfg_cycle <= fsm_cfg_start;
+        if (~fsm_cfg_seq) begin
+            fsm_cfg_seq <= fsm_cfg_start;
         end
         // CYCLE
         else begin
             fsm_cfg_cnt <= fsm_cfg_cnt + 2'd1;
             if (fsm_cfg_last) begin
-                fsm_cfg_cycle <= '0;
-                ctl_rsp_tgl   <= ~ctl_rsp_tgl;
+                fsm_cfg_seq <= '0;
+                ctl_rsp_tgl <= ~ctl_rsp_tgl;
             end
         end
     end
@@ -424,15 +426,19 @@ module hyperram_phy #(
     assign fsm_cfg_last = (fsm_cfg_cnt == 2'd3);
 
     // configuration memory readout
-//    assign fsm_cfg_dq = cfg_req_mem[{ctl_cfg_index, fsm_cfg_cnt}];
-    // TODO: this register delay must be accounted for in the state machine
+    assign fsm_cfg_rdt = cfg_req_mem[{ctl_cfg_index, fsm_cfg_cnt}];
+
+    // there is a single datapath, when accessing only one device, the other must be idle
     always_ff @(posedge clk)
-    if (fsm_cfg_cycle) begin
-        fsm_cfg_dq <= cfg_req_mem[{ctl_cfg_index, fsm_cfg_cnt}];
+    if (fsm_cfg_seq) begin
+        fsm_cfg_dq <= fsm_cfg_rdt;
     end else begin
         fsm_cfg_dq <= 16'h00_00;
     end
 
+    always_ff @(posedge clk, posedge rst)
+    if (rst)  fsm_cfg_cycle <= 2'b00;
+    else      fsm_cfg_cycle <= ctl_cfg_select & {CHANNELS{fsm_cfg_seq}};
 
 ///////////////////////////////////////////////////////////////////////////////
 // clock DLL
@@ -739,7 +745,7 @@ module hyperram_phy #(
         sdr_cs_dly[0] <= fsm_cfg_cycle[chn] | fsm_pha_cycle;
         sdr_cs_dly[1] <= sdr_cs_dly[0];
         sdr_cs_dly[2] <= sdr_cs_dly[1];
-        sdr_cs_dly_n  <= ~(sdr_cs_dly[2] | fsm_pha_cycle);
+        sdr_cs_dly_n  <= ~(sdr_cs_dly[2] | fsm_cfg_cycle[chn] | fsm_pha_cycle);
     end
 
     // SDR: CS# (delayed by 1/2 clock periods)
