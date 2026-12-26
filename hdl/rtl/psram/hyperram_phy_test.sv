@@ -78,8 +78,8 @@ module hyperram_phy_test #(
     logic                  cdc_request;
 
     // PHY interface: request
-    logic [2-1:0]                 inf_req_valid;
-    logic [2-1:0]                 inf_req_ready;
+    logic [2-1:0]                 inf_req_strb ;
+    logic [2-1:0]                 inf_req_done ;
     logic [2-1:0]                 inf_req_brst ;
     logic [2-1:0]                 inf_req_read ;
     logic [2-1:0][SIZE_WIDTH-1:0] inf_req_size ;
@@ -229,13 +229,13 @@ module hyperram_phy_test #(
 
         always_ff @(posedge phy_clk, posedge phy_rst)
         if (phy_rst) begin
-            inf_req_valid[i] <= 1'b0;
+            inf_req_strb [i] <= 1'b0;
             inf_req_brst [i] <= '0;
             inf_req_read [i] <= '0;
             inf_req_size [i] <= '0;
             inf_req_addr [i] <= '0;
         end else begin
-            inf_req_valid[i] <= cdc_request | (inf_req_valid[i] & ~inf_req_ready[i]);
+            inf_req_strb [i] <= cdc_request | (inf_req_strb[i] & ~inf_req_done[i]);
             inf_req_brst [i] <= req_brst;
             inf_req_read [i] <= req_read;
             inf_req_size [i] <= req_size;
@@ -340,8 +340,8 @@ module hyperram_phy_test #(
         .clk             (phy_clk),
         .rst             (phy_rst),
         // PHY interface: request
-        .inf_req_valid   (inf_req_valid),
-        .inf_req_ready   (inf_req_ready),
+        .inf_req_strb    (inf_req_strb),
+        .inf_req_done    (inf_req_done),
         .inf_req_brst    (inf_req_brst ),
         .inf_req_read    (inf_req_read ),
         .inf_req_size    (inf_req_size ),

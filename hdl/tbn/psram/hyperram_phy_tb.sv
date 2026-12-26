@@ -111,15 +111,15 @@ module hyperram_phy_tb #(
 ///////////////////////////////////////////////////////////////////////////////
 
     // PHY interface: request
-    logic [CHANNELS-1:0]                 inf_req_valid;
-    logic [CHANNELS-1:0]                 inf_req_ready;
+    logic [CHANNELS-1:0]                 inf_req_strb ;
+    logic [CHANNELS-1:0]                 inf_req_done ;
     logic [CHANNELS-1:0]                 inf_req_brst ;
     logic [CHANNELS-1:0]                 inf_req_read ;
     logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_req_size ;
     logic [CHANNELS-1:0][ADDR_WIDTH-1:0] inf_req_addr ;
     // memory PHY interface: write data
-    logic [CHANNELS-1:0]                 inf_wdt_valid;
-    logic [CHANNELS-1:0]                 inf_wdt_ready;
+    logic [CHANNELS-1:0]                 inf_wdt_strb ;
+    logic [CHANNELS-1:0]                 inf_wdt_ena  ;
     logic [CHANNELS-1:0]                 inf_wdt_last ;
     logic [CHANNELS-1:0][BYTE_WIDTH-1:0] inf_wdt_byte ;
     logic [CHANNELS-1:0][DATA_WIDTH-1:0] inf_wdt_data ;
@@ -135,8 +135,8 @@ module hyperram_phy_tb #(
 
     // initialization to idle
     initial begin
-        inf_req_valid = '0;
-        inf_wdt_valid = '0;
+        inf_req_strb  = '0;
+        inf_wdt_strb  = '0;
         inf_rdt_pause = '0;
         // request
         inf_req_brst = '{default: {         1{INF_REQ_IDLE}}};
@@ -163,16 +163,15 @@ module hyperram_phy_tb #(
         output logic [16-1:0] datar []
     );
         // start request
-        inf_req_valid[chn] <= 1'b1;
+        inf_req_strb [chn] <= 1'b1;
         inf_req_brst [chn] <= brst;
         inf_req_read [chn] <= read;
         inf_req_size [chn] <= size;
         inf_req_addr [chn] <= addr;
         // wait for handshake
-        do  @(posedge sys_clk);
-        while (~(inf_req_valid[chn] & inf_req_ready[chn]));
+        @(posedge sys_clk);
         // end request
-        inf_req_valid[chn] <= 1'b0;
+        inf_req_strb [chn] <= 1'b0;
         inf_req_brst [chn] <= {         1{INF_REQ_IDLE}};
         inf_req_read [chn] <= {         1{INF_REQ_IDLE}};
         inf_req_size [chn] <= {SIZE_WIDTH{INF_REQ_IDLE}};
@@ -189,21 +188,24 @@ module hyperram_phy_tb #(
             end
             inf_rdt_pause [chn] <= 1'bx;
         end else begin
+            // wait for write enable
+            do  @(posedge sys_clk);
+            while (~inf_wdt_ena[chn]);
             // write sequence
             for (int unsigned i=0; i<dataw.size(); i++) begin
-                inf_wdt_valid[chn] <= 1'b1;
+                inf_wdt_strb [chn] <= 1'b1;
                 inf_wdt_last [chn] <= (i == dataw.size()-1);
                 inf_wdt_byte [chn] <= bytew[i];
                 inf_wdt_data [chn] <= dataw[i];
-                // wait for write data ready
-                do  @(posedge sys_clk);
-                while (~(inf_wdt_valid[chn] & inf_wdt_ready[chn]));
+                @(posedge sys_clk);
             end
-            inf_wdt_valid[chn] <= 1'b1;
-            inf_wdt_last [chn] <= {         1{INF_REQ_IDLE}};
-            inf_wdt_byte [chn] <= {BYTE_WIDTH{INF_REQ_IDLE}};
-            inf_wdt_data [chn] <= {DATA_WIDTH{INF_REQ_IDLE}};
+            inf_wdt_strb [chn] <= 1'b1;
+            inf_wdt_last [chn] <= 1'b0;
+            inf_wdt_byte [chn] <= 2'bxx;
+            inf_wdt_data [chn] <= 16'h00_00;
         end
+        do  @(posedge sys_clk);
+        while (~inf_req_done[chn]);
     endtask: phy_cycle
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -333,15 +335,15 @@ module hyperram_phy_tb #(
         .clk             (sys_clk),
         .rst             (sys_rst),
         // PHY interface: request
-        .inf_req_valid   (inf_req_valid),
-        .inf_req_ready   (inf_req_ready),
+        .inf_req_strb    (inf_req_strb ),
+        .inf_req_done    (inf_req_done ),
         .inf_req_brst    (inf_req_brst ),
         .inf_req_read    (inf_req_read ),
         .inf_req_size    (inf_req_size ),
         .inf_req_addr    (inf_req_addr ),
         // memory PHY interface: write data
-        .inf_wdt_valid   (inf_wdt_valid),
-        .inf_wdt_ready   (inf_wdt_ready),
+        .inf_wdt_ena     (inf_wdt_ena  ),
+        .inf_wdt_strb    (inf_wdt_strb ),
         .inf_wdt_last    (inf_wdt_last ),
         .inf_wdt_byte    (inf_wdt_byte ),
         .inf_wdt_data    (inf_wdt_data ),
