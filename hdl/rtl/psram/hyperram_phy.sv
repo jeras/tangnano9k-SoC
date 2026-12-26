@@ -517,10 +517,7 @@ module hyperram_phy #(
     logic  [3-0:0] fsm_lat_next ;  // latency counter next
     logic          fsm_lat_last ;  // latency counter last
 
-    // FSM signals for counting read data stream packet length
-    logic  [8-1:0] fsm_rdt_cnt  ;  // read data counter
-    logic  [8-0:0] fsm_rdt_next ;  // read data counter next (decremented)
-    logic          fsm_rdt_last ;  // read data counter last (reached zero)
+    logic          fsm_rdt_last ;
 
     // AC (address-control) combinational/registered signals
     logic [48-1:0] inf_req_ac_cmb;  // address-control [47:0] combinational
@@ -541,7 +538,6 @@ module hyperram_phy #(
         fsm_lat_cycle  <= 1'b0;
         fsm_lat_cnt    <= '0;
         fsm_lat_ext    <= 1'b0;
-        fsm_rdt_cnt    <= '0;
         fsm_req_ac_reg <= '0;
     end else begin
 
@@ -552,7 +548,7 @@ module hyperram_phy #(
 
         // delayed end of AC phase used for sampling RWDS
         // TODO: study whether the sampling delay should depend on ctl_tmg_latency
-        fsm_pha_acdly <= {fsm_pha_acdly[1:0], fsm_pha_ac & ~|fsm_pha_cnt};
+        fsm_pha_acdly <= {fsm_pha_acdly[1:0], fsm_pha_ac & (fsm_pha_cnt == 0)};
 
         // sample RWDS to see if additional latency is requested
         // TODO: study whether the sampling delay should depend on ctl_tmg_latency
@@ -577,7 +573,9 @@ module hyperram_phy #(
         if (inf_req_strb[chn]) begin
             fsm_pha_cnt <= 1'b1;
         end else begin
-            fsm_pha_cnt <= 1'b0;
+            if (fsm_pha_ac) begin
+                fsm_pha_cnt <= 1'b0;
+            end
         end
 
         // AC phase
@@ -590,7 +588,7 @@ module hyperram_phy #(
         end
 
         // latency phase
-        if ((fsm_pha_cnt == 1'b0) & fsm_pha_ac) begin
+        if ((fsm_pha_cnt == 1'b1) & fsm_pha_ac) begin
             fsm_lat_cycle <= 1'b1;
         end else begin
             if (fsm_lat_last & ~fsm_lat_ext) begin
@@ -599,7 +597,7 @@ module hyperram_phy #(
         end
 
         // latency counter
-        if ((fsm_pha_cnt == 1'b0) & fsm_pha_ac | (fsm_lat_last & fsm_lat_ext)) begin
+        if ((fsm_pha_cnt == 1'b1) & fsm_pha_ac | (fsm_lat_last & fsm_lat_ext)) begin
             fsm_lat_cnt <= ctl_tmg_latency;
         end else begin
             if (~fsm_lat_last) begin
@@ -640,21 +638,10 @@ module hyperram_phy #(
                 fsm_pha_read <= 1'b0;
             end
         end
-
-        // read stream counter
-        if (fsm_lat_last & ~fsm_lat_ext & fsm_req_read) begin
-            fsm_rdt_cnt <= inf_req_size[chn];
-        end else begin
-            fsm_rdt_cnt <= fsm_rdt_next;
-        end
     end
 
     assign fsm_lat_next = {1'b0, fsm_lat_cnt} - 'd1;
     assign fsm_lat_last = fsm_lat_next[3];
-
-    assign fsm_rdt_next = {1'b0, fsm_rdt_cnt} - fsm_pha_read;
-    assign fsm_rdt_last = fsm_rdt_next[8];
-
 
     // AC field range:       [47]             , [46], [45]             , [44:16]                , [15:3]  , [2:0]
     // AC field name:        R/W#             , AS  , burst type       , address                , reserved, address
@@ -777,6 +764,29 @@ module hyperram_phy #(
 
     assign inf_wdt_ena[chn] = fsm_pha_rwds;
 
+///////////////////////////////////////////////////////////////////////////////
+// read data
+///////////////////////////////////////////////////////////////////////////////
+
+//    // FSM signals for counting read data stream packet length
+//    logic  [8-1:0] fsm_rdt_cnt  ;  // read data counter
+//    logic  [8-0:0] fsm_rdt_next ;  // read data counter next (decremented)
+//
+//    always_ff @(negedge clk, posedge rst)
+//    if (rst) begin
+//        fsm_rdt_cnt[chn] <= '0;
+//    end else begin
+//        // read stream counter
+//        if (fsm_lat_last & ~fsm_lat_ext & fsm_req_read) begin
+//            fsm_rdt_cnt <= inf_req_size[chn];
+//        end else begin
+//            fsm_rdt_cnt <= fsm_rdt_next;
+//        end
+//    end
+//
+//    assign fsm_rdt_next = {1'b0, fsm_rdt_cnt} - fsm_pha_read;
+//    assign fsm_rdt_last = fsm_rdt_next[8];
+
     // system bus read data
     assign inf_rdt_data[chn] = {sdr_dq_i_p, sdr_dq_i_n};
 
@@ -786,7 +796,7 @@ module hyperram_phy #(
 
     logic [SIZE_WIDTH-0:0] inf_rdt_nxt;
 
-    always_ff @(negedge clk, posedge rst)
+    always_ff @(posedge clk, posedge rst)
     if (rst) begin
         inf_rdt_cnt[chn] <= '0;
     end else begin
@@ -797,9 +807,10 @@ module hyperram_phy #(
         end
     end
 
-    assign inf_rdt_nxt = {1'b0, inf_rdt_cnt} - inf_rdt_strb[chn];
+    assign inf_rdt_nxt = {1'b0, inf_rdt_cnt[chn]} - inf_rdt_strb[chn];
 
     assign inf_rdt_last[chn] = inf_rdt_nxt[SIZE_WIDTH];
+    assign fsm_rdt_last      = inf_rdt_last[chn];
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM RESET# output

@@ -11,7 +11,7 @@ module hyperram_phy_tb #(
 `else
     parameter  string       DRIVE_STRENGTH       = "34ohm",
 `endif
-    parameter  int unsigned INITIAL_LATENCY      = 4,
+    parameter  int unsigned INITIAL_LATENCY      = 5,
     parameter  bit          FIXED_LATENCY_ENABLE = 1'b1,
     parameter  bit          HYBRID_BURST_ENABLE  = 1'b1,
     parameter  int unsigned BURST_LENGTH         = 32,
@@ -174,7 +174,7 @@ module hyperram_phy_tb #(
         inf_req_strb [chn] <= 1'b0;
         inf_req_brst [chn] <= {         1{INF_REQ_IDLE}};
         inf_req_read [chn] <= {         1{INF_REQ_IDLE}};
-        inf_req_size [chn] <= {SIZE_WIDTH{INF_REQ_IDLE}};
+//      inf_req_size [chn] <= {SIZE_WIDTH{INF_REQ_IDLE}};
         inf_req_addr [chn] <= {ADDR_WIDTH{INF_REQ_IDLE}};
         // data transfer
         if (read) begin
