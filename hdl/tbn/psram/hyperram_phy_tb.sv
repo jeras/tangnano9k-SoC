@@ -150,43 +150,41 @@ module hyperram_phy_tb #(
     end
 
     // control interface task (read/write)
-    task phy_cycle (
+    task automatic phy_cycle (
         // channel
-        input  int unsigned   chn,
+        input  int unsigned           chn,
         // interface
-        input  logic          brst,
-        input  logic          read,
-        input  logic  [7-1:0] size,
-        input  logic [22-1:0] addr,
-        input  logic  [2-1:0] bytew [],
-        input  logic [16-1:0] dataw [],
-        output logic [16-1:0] datar []
+        input  logic                  brst,
+        input  logic                  read,
+        input  logic [SIZE_WIDTH-1:0] size,
+        input  logic [ADDR_WIDTH-1:0] addr,
+        ref    logic [BYTE_WIDTH-1:0] bytew [],
+        ref    logic [DATA_WIDTH-1:0] dataw [],
+        ref    logic [DATA_WIDTH-1:0] datar []
     );
-        // start request
+        // start strobe
         inf_req_strb [chn] <= 1'b1;
         inf_req_brst [chn] <= brst;
         inf_req_read [chn] <= read;
         inf_req_size [chn] <= size;
         inf_req_addr [chn] <= addr;
-        // wait for handshake
+        inf_rdt_pause[chn] <= 1'b0;
         @(posedge sys_clk);
-        // end request
         inf_req_strb [chn] <= 1'b0;
         inf_req_brst [chn] <= {         1{INF_REQ_IDLE}};
         inf_req_read [chn] <= {         1{INF_REQ_IDLE}};
 //      inf_req_size [chn] <= {SIZE_WIDTH{INF_REQ_IDLE}};
         inf_req_addr [chn] <= {ADDR_WIDTH{INF_REQ_IDLE}};
+
         // data transfer
         if (read) begin
             // read sequence
-            inf_rdt_pause [chn] <= 1'b0;
-            for (int unsigned i=0; size; i++) begin
+            for (int unsigned i=0; i<datar.size(); i++) begin
                 // wait for read data strobe
                 do  @(posedge sys_clk);
                 while (~inf_rdt_strb [chn]);
                 datar[i] = inf_rdt_data [chn];
             end
-            inf_rdt_pause [chn] <= 1'bx;
         end else begin
             // wait for write enable
             do  @(posedge sys_clk);
@@ -204,6 +202,8 @@ module hyperram_phy_tb #(
             inf_wdt_byte [chn] <= 2'bxx;
             inf_wdt_data [chn] <= 16'h00_00;
         end
+
+        // wait for done
         do  @(posedge sys_clk);
         while (~inf_req_done[chn]);
     endtask: phy_cycle
@@ -281,6 +281,7 @@ module hyperram_phy_tb #(
         phy_cycle(0, 1'b0, 1'b0, size-1, 22'h00_3210, bytew, dataw, datar);
 //        repeat(16) @(posedge sys_clk);
         phy_cycle(0, 1'b0, 1'b1, size-1, 22'h00_3210, bytew, dataw, datar);
+        $display("INFO: rdata: %p", datar);
         repeat(16) @(posedge sys_clk);
         $finish();
     end: test
