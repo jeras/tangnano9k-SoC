@@ -85,8 +85,8 @@ module hyperram_phy_test #(
     logic [2-1:0][SIZE_WIDTH-1:0] inf_req_size ;
     logic [2-1:0][ADDR_WIDTH-1:0] inf_req_addr ;
     // memory PHY interface: write data
-    logic [2-1:0]                 inf_wdt_valid;
-    logic [2-1:0]                 inf_wdt_ready;
+    logic [2-1:0]                 inf_wdt_strb;
+    logic [2-1:0]                 inf_wdt_ena;
     logic [2-1:0]                 inf_wdt_last ;
     logic [2-1:0][BYTE_WIDTH-1:0] inf_wdt_byte ;
     logic [2-1:0][DATA_WIDTH-1:0] inf_wdt_data ;
@@ -101,52 +101,56 @@ module hyperram_phy_test #(
     logic [2-1:0]                 buf_sys_ena;
     logic [2-1:0]                 buf_sys_wen;
     logic [2-1:0][SIZE_WIDTH-1:0] buf_sys_adr;
+    logic [2-1:0][BYTE_WIDTH-1:0] buf_sys_wbt;
     logic [2-1:0][DATA_WIDTH-1:0] buf_sys_wdt;
     logic [2-1:0][DATA_WIDTH-1:0] buf_sys_rdt;
+    logic [2-1:0][BYTE_WIDTH-1:0] buf_sys_rbt;
 
     // dual port buffer: PHY side port
     logic [2-1:0]                 buf_phy_ena;
     logic [2-1:0]                 buf_phy_wen;
     logic [2-1:0][SIZE_WIDTH-1:0] buf_phy_adr;
+    logic [2-1:0][BYTE_WIDTH-1:0] buf_phy_wbt;
     logic [2-1:0][DATA_WIDTH-1:0] buf_phy_wdt;
     logic [2-1:0][DATA_WIDTH-1:0] buf_phy_rdt;
+    logic [2-1:0][BYTE_WIDTH-1:0] buf_phy_rbt;
 
 ///////////////////////////////////////////////////////////////////////////////
 // dual port buffer
 ///////////////////////////////////////////////////////////////////////////////
 
-    DPB #(
+    DPX9B #(
         // port A
         .READ_MODE0  (1'b0),
         .READ_MODE1  (1'b1),
         .WRITE_MODE0 (2'b00),
         .WRITE_MODE1 (2'b00),
-        .BIT_WIDTH_0 (16),
-        .BIT_WIDTH_1 (16),
+        .BIT_WIDTH_0 (18),
+        .BIT_WIDTH_1 (18),
         .BLK_SEL_0   (3'b000),
         .BLK_SEL_1   (3'b000),
         .RESET_MODE  ("SYNC")
     ) bufffer [2-1:0] (
         // port A
-        .CLKA    (clk),
-        .RESETA  (rst),
-        .BLKSELA (3'b000),
-        .OCEA    (1'b1),
-        .CEA     (buf_sys_ena),
-        .WREA    (buf_sys_wen),
-        .ADA     ({buf_sys_adr[1], 4'b0000, buf_sys_adr[0], 4'b0000}),
-        .DIA     (buf_sys_wdt),
-        .DOA     (buf_sys_rdt),
+        .CLKA     (clk),
+        .RESETA   (rst),
+        .BLKSELA  (3'b000),
+        .OCEA     (1'b1),
+        .CEA      ( buf_sys_ena),
+        .WREA     ( buf_sys_wen),
+        .ADA      ({buf_sys_adr[1], 4'b0000, buf_sys_adr[0], 4'b0000}),
+        .DIA      ({buf_sys_wbt[1], buf_sys_wdt[1], buf_sys_wbt[0], buf_sys_wdt[0]}),
+        .DOA      ({buf_sys_rbt[1], buf_sys_rdt[1], buf_sys_rbt[0], buf_sys_rdt[0]}),
         // port B
         .CLKB    (phy_clk),
         .RESETB  (phy_rst),
         .BLKSELB (3'b000),
         .OCEB    (1'b1),
-        .CEB     (buf_phy_ena),
-        .WREB    (buf_phy_wen),
+        .CEB     ( buf_phy_ena),
+        .WREB    ( buf_phy_wen),
         .ADB     ({buf_phy_adr[1], 4'b0000, buf_phy_adr[0], 4'b0000}),
-        .DIB     (buf_phy_wdt),
-        .DOB     (buf_phy_rdt)
+        .DIB     ({buf_phy_wbt[1], buf_phy_wdt[1], buf_phy_wbt[0], buf_phy_wdt[0]}),
+        .DOB     ({buf_phy_rbt[1], buf_phy_rdt[1], buf_phy_rbt[0], buf_phy_rdt[0]})
     );
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -157,6 +161,7 @@ module hyperram_phy_test #(
     assign buf_sys_ena = tcb_req_vld & tcb_req_rdy & ~tcb_req_adr[12];
     assign buf_sys_wen = tcb_req_wen;
     assign buf_sys_adr = tcb_req_adr[2+:SIZE_WIDTH];
+    assign buf_sys_wbt = tcb_req_byt;
     assign buf_sys_wdt = tcb_req_wdt;
 
     // TCB interface write access
@@ -267,11 +272,10 @@ module hyperram_phy_test #(
         assign buf_phy_wen[i] = phy_inc_r;
         assign buf_phy_adr[i] = phy_next;
         assign buf_phy_wdt[i] = inf_rdt_data[i];
+        assign buf_phy_wbt[i] = '0;
 
         assign inf_wdt_data[i] = buf_phy_rdt[i];
-
-        // for now enable all bytes
-        assign inf_wdt_byte[i] = '1;
+        assign inf_wdt_byte[i] = buf_phy_rbt[i];
 
         // PHY domain buffer index incrementer
         always_ff @(posedge phy_clk, posedge phy_rst)
@@ -286,19 +290,19 @@ module hyperram_phy_test #(
 
         always_ff @(posedge phy_clk, posedge phy_rst)
         if (phy_rst) begin
-            inf_wdt_valid[i] <= 1'b0;
+            inf_wdt_strb[i] <= 1'b0;
         end else begin
             inf_wdt_last[i] <= phy_last;
-            if (inf_wdt_last[i])  inf_wdt_valid[i] <= 1'b0;
-            else if (cdc_request) inf_wdt_valid[i] <= 1'b1;
+            if (inf_wdt_last[i])  inf_wdt_strb[i] <= 1'b0;
+            else if (cdc_request) inf_wdt_strb[i] <= 1'b1;
         end
 
 //        assign phy_last = phy_next == req_size;
         assign phy_last = phy_next[6];
 
         // next index increment
-//        assign phy_inc_w = inf_wdt_valid[i] & inf_wdt_ready[i];
-        assign phy_inc_w = inf_wdt_ready[i];
+//        assign phy_inc_w = inf_wdt_strb[i] & inf_wdt_ena[i];
+        assign phy_inc_w = inf_wdt_ena[i];
         assign phy_inc_r = inf_rdt_strb[i];
         assign phy_next  = phy_index + 1;
 
@@ -340,15 +344,15 @@ module hyperram_phy_test #(
         .clk             (phy_clk),
         .rst             (phy_rst),
         // PHY interface: request
-        .inf_req_strb    (inf_req_strb),
-        .inf_req_done    (inf_req_done),
+        .inf_req_strb    (inf_req_strb ),
         .inf_req_brst    (inf_req_brst ),
         .inf_req_read    (inf_req_read ),
         .inf_req_size    (inf_req_size ),
         .inf_req_addr    (inf_req_addr ),
+        .inf_req_done    (inf_req_done ),
         // memory PHY interface: write data
-        .inf_wdt_valid   (inf_wdt_valid),
-        .inf_wdt_ready   (inf_wdt_ready),
+        .inf_wdt_ena     (inf_wdt_ena  ),
+        .inf_wdt_strb    (inf_wdt_strb ),
         .inf_wdt_last    (inf_wdt_last ),
         .inf_wdt_byte    (inf_wdt_byte ),
         .inf_wdt_data    (inf_wdt_data ),

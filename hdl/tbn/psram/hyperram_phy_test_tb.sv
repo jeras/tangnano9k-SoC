@@ -21,7 +21,6 @@ module hyperram_phy_test_tb #(
 `else
         $dumpfile("hyperram_phy_test_tb.fst");
         $dumpvars(0);
-        for (int unsigned i=0; i<8; i++) $dumpvars(0, DUT.buf_mem[i]);
 `endif
     end
 

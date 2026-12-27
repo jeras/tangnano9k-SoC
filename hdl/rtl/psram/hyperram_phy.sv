@@ -517,8 +517,6 @@ module hyperram_phy #(
     logic  [3-0:0] fsm_lat_next ;  // latency counter next
     logic          fsm_lat_last ;  // latency counter last
 
-    logic          fsm_rdt_last ;
-
     // AC (address-control) combinational/registered signals
     logic [48-1:0] inf_req_ac_cmb;  // address-control [47:0] combinational
     logic [32-1:0] fsm_req_ac_reg;  // address-control [31:0] shift register
@@ -564,7 +562,7 @@ module hyperram_phy #(
         if (inf_req_strb[chn]) begin
             fsm_pha_cycle  <= 1'b1;
         end else begin
-            if (fsm_rdt_last | inf_wdt_last[chn]) begin
+            if (inf_rdt_last[chn] | inf_wdt_last[chn]) begin
                 fsm_pha_cycle <= 1'b0;
             end
         end
@@ -659,7 +657,7 @@ module hyperram_phy #(
         fsm_sel_idle <= 1'b0;
         fsm_sel_rwr_cnt <= '0;
     end else begin
-        fsm_sel_idle <= fsm_rdt_last | inf_wdt_last[chn] | fsm_sel_idle & ~inf_req_done[chn];
+        fsm_sel_idle <= inf_rdt_last[chn] | inf_wdt_last[chn] | fsm_sel_idle & ~inf_req_done[chn];
         if (fsm_sel_idle | inf_req_done[chn]) begin
             if (inf_req_done[chn]) begin
                 fsm_sel_rwr_cnt <= '0;
@@ -700,8 +698,6 @@ module hyperram_phy #(
     // RWDS
     assign sdr_rwds_o_p = ~inf_wdt_byte[chn][0] & fsm_pha_write;
     assign sdr_rwds_o_n = ~inf_wdt_byte[chn][1] & fsm_pha_write;
-
-    assign fsm_lat_rwds = sdr_rwds_i_n;
 
 //    // DQ multiplexer
 //    //                                         configuration         : AC (combinational)
@@ -768,25 +764,6 @@ module hyperram_phy #(
 // read data
 ///////////////////////////////////////////////////////////////////////////////
 
-//    // FSM signals for counting read data stream packet length
-//    logic  [8-1:0] fsm_rdt_cnt  ;  // read data counter
-//    logic  [8-0:0] fsm_rdt_next ;  // read data counter next (decremented)
-//
-//    always_ff @(negedge clk, posedge rst)
-//    if (rst) begin
-//        fsm_rdt_cnt[chn] <= '0;
-//    end else begin
-//        // read stream counter
-//        if (fsm_lat_last & ~fsm_lat_ext & fsm_req_read) begin
-//            fsm_rdt_cnt <= inf_req_size[chn];
-//        end else begin
-//            fsm_rdt_cnt <= fsm_rdt_next;
-//        end
-//    end
-//
-//    assign fsm_rdt_next = {1'b0, fsm_rdt_cnt} - fsm_pha_read;
-//    assign fsm_rdt_last = fsm_rdt_next[8];
-
     // system bus read data
     assign inf_rdt_data[chn] = {sdr_dq_i_p, sdr_dq_i_n};
 
@@ -794,23 +771,38 @@ module hyperram_phy #(
     // TODO: fsm_pha_read ends too early
     assign inf_rdt_strb[chn] = fsm_pha_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
 
-    logic [SIZE_WIDTH-0:0] inf_rdt_nxt;
+     logic [SIZE_WIDTH-0:0] fsm_rdt_cnt;
+
+//`ifdef NOOPT
 
     always_ff @(posedge clk, posedge rst)
     if (rst) begin
-        inf_rdt_cnt[chn] <= '0;
+        fsm_rdt_cnt <= '0;
     end else begin
-        if (inf_req_strb[chn]) begin
-            inf_rdt_cnt[chn] <= inf_req_size;
-        end else begin
-            inf_rdt_cnt[chn] <= inf_rdt_nxt[SIZE_WIDTH-1:0];
+        if (inf_req_strb[chn] | inf_rdt_strb[chn]) begin
+            fsm_rdt_cnt <= fsm_rdt_cnt + {1'b0, inf_req_size} - 'd1;
         end
     end
 
-    assign inf_rdt_nxt = {1'b0, inf_rdt_cnt[chn]} - inf_rdt_strb[chn];
+//`else
+//
+//
+//
+//    ALU #(
+//        .ALU_MODE(7)
+//    ) u_alu [WIDTH-1:0] (
+//        .I0   (count_val),
+//        .I1   ('0),
+//        .I3   ('0),
+//        .CIN  (carry[WIDTH-1:0]),
+//        .COUT (carry[WIDTH:1]),
+//        .SUM  (alu_sum)
+//    );
+//
+//`endif
 
-    assign inf_rdt_last[chn] = inf_rdt_nxt[SIZE_WIDTH];
-    assign fsm_rdt_last      = inf_rdt_last[chn];
+    assign inf_rdt_cnt [chn] = fsm_rdt_cnt[SIZE_WIDTH-1:0];
+    assign inf_rdt_last[chn] = fsm_rdt_cnt[SIZE_WIDTH];
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM RESET# output
@@ -915,6 +907,10 @@ module hyperram_phy #(
         .D   (ddr_rwds_d),
         .CLK (clk)
     );
+
+//    assign fsm_lat_rwds = ddr_rwds_i;
+    assign fsm_lat_rwds = ddr_rwds_d;
+//    assign fsm_lat_rwds = IO_psram_rwds[chn];
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM DQ output/input

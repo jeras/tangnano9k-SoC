@@ -112,14 +112,14 @@ module hyperram_phy_tb #(
 
     // PHY interface: request
     logic [CHANNELS-1:0]                 inf_req_strb ;
-    logic [CHANNELS-1:0]                 inf_req_done ;
     logic [CHANNELS-1:0]                 inf_req_brst ;
     logic [CHANNELS-1:0]                 inf_req_read ;
     logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_req_size ;
     logic [CHANNELS-1:0][ADDR_WIDTH-1:0] inf_req_addr ;
+    logic [CHANNELS-1:0]                 inf_req_done ;
     // memory PHY interface: write data
-    logic [CHANNELS-1:0]                 inf_wdt_strb ;
     logic [CHANNELS-1:0]                 inf_wdt_ena  ;
+    logic [CHANNELS-1:0]                 inf_wdt_strb ;
     logic [CHANNELS-1:0]                 inf_wdt_last ;
     logic [CHANNELS-1:0][BYTE_WIDTH-1:0] inf_wdt_byte ;
     logic [CHANNELS-1:0][DATA_WIDTH-1:0] inf_wdt_data ;
@@ -337,11 +337,11 @@ module hyperram_phy_tb #(
         .rst             (sys_rst),
         // PHY interface: request
         .inf_req_strb    (inf_req_strb ),
-        .inf_req_done    (inf_req_done ),
         .inf_req_brst    (inf_req_brst ),
         .inf_req_read    (inf_req_read ),
         .inf_req_size    (inf_req_size ),
         .inf_req_addr    (inf_req_addr ),
+        .inf_req_done    (inf_req_done ),
         // memory PHY interface: write data
         .inf_wdt_ena     (inf_wdt_ena  ),
         .inf_wdt_strb    (inf_wdt_strb ),
