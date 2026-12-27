@@ -771,38 +771,36 @@ module hyperram_phy #(
     // TODO: fsm_pha_read ends too early
     assign inf_rdt_strb[chn] = fsm_pha_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
 
-     logic [SIZE_WIDTH-0:0] fsm_rdt_cnt;
+     logic [SIZE_WIDTH-0:0] fsm_rdt_cnt = '0;
 
 //`ifdef NOOPT
 
-    always_ff @(posedge clk, posedge rst)
-    if (rst) begin
+//    always_ff @(posedge clk, posedge rst)
+//    if (rst) begin
+//        fsm_rdt_cnt <= '0;
+    always_ff @(posedge clk)
+    if (inf_rdt_last[chn]) begin
         fsm_rdt_cnt <= '0;
     end else begin
-        if (inf_req_strb[chn] | inf_rdt_strb[chn]) begin
-            fsm_rdt_cnt <= fsm_rdt_cnt + {1'b0, inf_req_size} - 'd1;
+        if (inf_req_strb[chn] & inf_req_read[chn] | inf_rdt_strb[chn]) begin
+            fsm_rdt_cnt <= fsm_rdt_cnt + {1'b0, inf_req_size[chn]} - 'd1;
         end
     end
 
-//`else
-//
-//
-//
-//    ALU #(
-//        .ALU_MODE(7)
-//    ) u_alu [WIDTH-1:0] (
-//        .I0   (count_val),
-//        .I1   ('0),
-//        .I3   ('0),
-//        .CIN  (carry[WIDTH-1:0]),
-//        .COUT (carry[WIDTH:1]),
-//        .SUM  (alu_sum)
-//    );
-//
-//`endif
-
     assign inf_rdt_cnt [chn] = fsm_rdt_cnt[SIZE_WIDTH-1:0];
     assign inf_rdt_last[chn] = fsm_rdt_cnt[SIZE_WIDTH];
+
+//    hyperram_cnt_tmr #(
+//        .WIDTH (SIZE_WIDTH)
+//    ) rdt_cnt (
+//        .clk  (clk),
+//        .rst  (rst),
+//        .load (inf_req_strb[chn]),
+//        .val  (inf_req_size[chn]),
+//        .ena  (inf_rdt_strb[chn]),
+//        .last (inf_rdt_last[chn]),
+//        .cnt  (fsm_rdt_cnt [chn])
+//    );
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM RESET# output

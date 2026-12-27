@@ -173,7 +173,7 @@ module hyperram_phy_tb #(
         inf_req_strb [chn] <= 1'b0;
         inf_req_brst [chn] <= {         1{INF_REQ_IDLE}};
         inf_req_read [chn] <= {         1{INF_REQ_IDLE}};
-//      inf_req_size [chn] <= {SIZE_WIDTH{INF_REQ_IDLE}};
+        inf_req_size [chn] <= {SIZE_WIDTH{INF_REQ_IDLE}};
         inf_req_addr [chn] <= {ADDR_WIDTH{INF_REQ_IDLE}};
 
         // data transfer
