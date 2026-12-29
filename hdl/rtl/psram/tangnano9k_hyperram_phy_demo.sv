@@ -85,7 +85,7 @@ module tangnano9k_hyperram_phy_demo (
         .CLKOUTD_SRC      ("CLKOUT"),
         .CLKOUTD3_SRC     ("CLKOUT"),
         .DEVICE           ("GW1NR-9C")
-    ) rpll_inst (
+    ) hyperram_phy_pll (
         .CLKOUT   (phy_clk),
         .LOCK     (lock),
         .CLKOUTP  (),

@@ -68,14 +68,16 @@ module hyperram_phy_test #(
     logic [16-1:0] ctl_wdata;
     logic [16-1:0] ctl_rdata;
 
+    logic          req_toggle;
+    logic          cdc_toggle0;
+    logic          cdc_toggle1;
+    logic          cdc_toggle2;
+    logic          cdc_request;
+
     logic                  req_brst;
     logic                  req_read;
     logic [SIZE_WIDTH-1:0] req_size;
     logic [ADDR_WIDTH-1:0] req_addr;
-
-    logic                  req_toggle;
-    logic            [2:0] cdc_toggle;
-    logic                  cdc_request;
 
     // PHY interface: request
     logic [2-1:0]                 inf_req_strb ;
@@ -199,8 +201,8 @@ module hyperram_phy_test #(
                     if (~tcb_req_adr[11]) begin
                         // PHY request registers
                         case (tcb_req_adr[3:2])
-                            2'b00  : tcb_rsp_rdt_reg <= req_addr <= tcb_req_wdt[ADDR_WIDTH-1:0];
-                            2'b01  : tcb_rsp_rdt_reg <= req_size <= tcb_req_wdt[SIZE_WIDTH-1:0];
+                            2'b00  : tcb_rsp_rdt_reg <= req_addr;
+                            2'b01  : tcb_rsp_rdt_reg <= req_size;
                             2'b10  : tcb_rsp_rdt_reg <= {req_brst, req_read};
                             2'b11  : tcb_rsp_rdt_reg <= req_toggle;
                             default: tcb_rsp_rdt_reg <= 'x;
@@ -222,12 +224,16 @@ module hyperram_phy_test #(
     // request CDC
     always_ff @(posedge phy_clk, posedge phy_rst)
     if (phy_rst) begin
-        cdc_toggle <= '0;
+        cdc_toggle0 <= '0;
+        cdc_toggle1 <= '0;
+        cdc_toggle2 <= '0;
     end else begin
-        cdc_toggle <= {cdc_toggle[1:0], req_toggle};
+        cdc_toggle0 <= req_toggle;
+        cdc_toggle1 <= cdc_toggle0;
+        cdc_toggle2 <= cdc_toggle1;
     end
 
-    assign cdc_request = ^cdc_toggle[2:1];
+    assign cdc_request = cdc_toggle1 ^ cdc_toggle2;
 
     generate
     for (genvar i=0; i<2; i++) begin: phy_req
@@ -274,8 +280,11 @@ module hyperram_phy_test #(
         assign buf_phy_wdt[i] = inf_rdt_data[i];
         assign buf_phy_wbt[i] = '0;
 
-        assign inf_wdt_data[i] = buf_phy_rdt[i];
-        assign inf_wdt_byte[i] = buf_phy_rbt[i];
+        always_ff @(posedge phy_clk)
+        begin
+            inf_wdt_data[i] <= buf_phy_rdt[i];
+            inf_wdt_byte[i] <= buf_phy_rbt[i];
+        end
 
         // PHY domain buffer index incrementer
         always_ff @(posedge phy_clk, posedge phy_rst)

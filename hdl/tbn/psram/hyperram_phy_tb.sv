@@ -5,19 +5,8 @@ module hyperram_phy_tb #(
     parameter  int unsigned CHANNELS             = 2,           // number of HyperRAM channels (1 or 2)
 //  parameter  int unsigned FREQUENCY            = 83_000_000,
     parameter  int unsigned FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
-    // HyperRAM configuration (parameter defaults are also HyperRAM device defaults)
-`ifdef IVERILOG
-    parameter               DRIVE_STRENGTH       = "34ohm",
-`else
-    parameter  string       DRIVE_STRENGTH       = "34ohm",
-`endif
-    parameter  int unsigned INITIAL_LATENCY      = 5,
-    parameter  bit          FIXED_LATENCY_ENABLE = 1'b1,
-    parameter  bit          HYBRID_BURST_ENABLE  = 1'b1,
-    parameter  int unsigned BURST_LENGTH         = 32,
-    parameter  bit          MASTER_CLOCK_TYPE    = 1'b1,
     // PYH interface parameters
-    parameter  int unsigned SIZE_WIDTH           = $clog2(BURST_LENGTH),  // can be larger
+    parameter  int unsigned SIZE_WIDTH           = $clog2(128),  // can be larger
     parameter  int unsigned ADDR_WIDTH           = 32,
     parameter  int unsigned DATA_WIDTH           = 16,
     localparam int unsigned BYTE_WIDTH           = DATA_WIDTH/8
@@ -259,7 +248,7 @@ module hyperram_phy_tb #(
         tmp_cfg_wdata[ 3: 2] = 2'b00;  // configuration table index 0 (write CR0)
         tmp_cfg_wdata[ 5: 4] = 2'b11;  // configure both devices simultaneously
         tmp_cfg_wdata[    8] = 1'b1 ;  // request configuration sequence
-        tmp_cfg_wdata[11: 9] = INITIAL_LATENCY-1; // HyperRAM initial latency
+        tmp_cfg_wdata[11: 9] = 6-1;    // HyperRAM initial latency
         ctl_cycle(1'b1, CTL_STS_CFG_IDN, tmp_cfg_wdata, tmp_cfg_rdata);
         do  ctl_cycle(1'b0, CTL_STS_CFG_IDN, 'x, tmp_cfg_rdata);
         while (tmp_cfg_rdata[8]);      // poll for sequence to end
@@ -311,13 +300,6 @@ module hyperram_phy_tb #(
         // controller configuration
         .CHANNELS             (CHANNELS ),
         .FREQUENCY            (FREQUENCY),
-        // HyperRAM configuration
-        .DRIVE_STRENGTH       (DRIVE_STRENGTH      ),
-        .INITIAL_LATENCY      (INITIAL_LATENCY     ),
-        .FIXED_LATENCY_ENABLE (FIXED_LATENCY_ENABLE),
-        .HYBRID_BURST_ENABLE  (HYBRID_BURST_ENABLE ),
-        .BURST_LENGTH         (BURST_LENGTH        ),
-        .MASTER_CLOCK_TYPE    (MASTER_CLOCK_TYPE   ),
         // PYH interface parameters
         .SIZE_WIDTH           (SIZE_WIDTH),
         .ADDR_WIDTH           (ADDR_WIDTH),

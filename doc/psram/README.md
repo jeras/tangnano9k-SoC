@@ -49,6 +49,8 @@ Therefore the write data can go through several pipeline stages, alleviating tim
   [hyperram_model.v](https://github.com/phoenix367/tang_nano_9K_linux/blob/main/verif/psram/hyperram_model.v) and
   [w955d8mbya_die.sv](https://github.com/phoenix367/tang_nano_9K_linux/blob/main/verif/psram16/model/w955d8mbya_die.sv)
 
+https://www.reddit.com/r/FPGA/comments/xmtvc0/gowin_psram_unusable_on_tang_nano_9k_stuck_in/
+
 ### Cache
 
 [VexRiscv data cache](https://github.com/SpinalHDL/VexRiscv/blob/master/src/main/scala/vexriscv/plugin/DBusCachedPlugin.scala)

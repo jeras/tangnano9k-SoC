@@ -8,23 +8,16 @@
 //   Read latency is 12 cycles (1x) or 15 cycles(2x). In my test, 2x latency happens about
 //   0.05% of time.
 
-module hyperram_phy #(
+module hyperram_phy
+    import hyperram_phy_pkg::*;
+#(
     // controller configuration
     parameter  int unsigned CHANNELS             = 2,           // number of HyperRAM channels (1 or 2)
     parameter  int unsigned FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
     // HyperRAM configuration (parameter defaults are also HyperRAM device defaults)
-`ifdef IVERILOG
-    parameter         DRIVE_STRENGTH       = "34ohm",
-`else
-    parameter  string DRIVE_STRENGTH       = "34ohm",
-`endif
-    parameter  int unsigned INITIAL_LATENCY      = 7,
-    parameter  bit          FIXED_LATENCY_ENABLE = 1'b1,
-    parameter  bit          HYBRID_BURST_ENABLE  = 1'b1,
-    parameter  int unsigned BURST_LENGTH         = 32,
-    parameter  bit          MASTER_CLOCK_TYPE    = 1'b1,
+    parameter  cfg_req_mem_t CFG_REQ_MEM_INIT = CFG_REQ_MEM_DEFAULT,
     // PYH interface parameters
-    parameter  int unsigned SIZE_WIDTH           = $clog2(BURST_LENGTH),  // can be larger (max 4us at 85°C, 1us at 105°C
+    parameter  int unsigned SIZE_WIDTH           = $clog2(128),  // depends on burst length
     parameter  int unsigned ADDR_WIDTH           = 32,
     parameter  int unsigned DATA_WIDTH           = 16,
     localparam int unsigned BYTE_WIDTH           = DATA_WIDTH/8
@@ -73,66 +66,6 @@ module hyperram_phy #(
 );
 
 ///////////////////////////////////////////////////////////////////////////////
-// HyperRAM configuration/status parameters
-///////////////////////////////////////////////////////////////////////////////
-
-    // deep power down enable
-    localparam [15:15] CR0_DEEP_PD = 1'b1;  // normal operation (default)
-
-    // drive strength
-    localparam [14:12] CR0_DRIVE = DRIVE_STRENGTH ==  "34ohm" ? 3'b000 :  // (default)
-                                   DRIVE_STRENGTH == "115ohm" ? 3'b001 :
-                                   DRIVE_STRENGTH ==  "67ohm" ? 3'b010 :
-                                   DRIVE_STRENGTH ==  "46ohm" ? 3'b011 :
-                                   DRIVE_STRENGTH ==  "34ohm" ? 3'b100 :
-                                   DRIVE_STRENGTH ==  "27ohm" ? 3'b101 :
-                                   DRIVE_STRENGTH ==  "22ohm" ? 3'b110 :
-                                   DRIVE_STRENGTH ==  "19ohm" ? 3'b111 :
-                                                                3'bxxx;
-
-    // reserved
-    localparam [11:08] CR0_RESERVED = 4'b1111;  // (default)
-
-    // initial latency
-    localparam [07:04] CR0_LATENCY = INITIAL_LATENCY == 3 ? 4'b1110 :  // CLK <=  83MHz
-                                     INITIAL_LATENCY == 4 ? 4'b1111 :  // CLK <= 100MHz
-                                     INITIAL_LATENCY == 5 ? 4'b0000 :  // CLK <= 133MHz
-                                     INITIAL_LATENCY == 6 ? 4'b0001 :  // CLK <= 166MHz
-                                     INITIAL_LATENCY == 7 ? 4'b1110 :  // CLK <= 200MHz (default)
-                                                            4'bxxxx;
-
-    // fixed latency enable
-    localparam [03:03] CR0_FIXED = FIXED_LATENCY_ENABLE ? 1'b1    // fixed 2 times initial latency (default)
-                                                        : 1'b0;   // variable latency
-
-    // hybrid burst enable
-    localparam [02:02] CR0_HYBRID = HYBRID_BURST_ENABLE ? 1'b1    // wrapped burst sequences in legacy wrapped burst manner (default)
-                                                        : 1'b0;   // wrapped burst sequences to follow hybrid burst sequencing
-
-    // burst length
-    localparam [01:00] CR0_BURST = BURST_LENGTH == 128 ? 2'b00 :
-                                   BURST_LENGTH ==  64 ? 2'b01 :
-                                   BURST_LENGTH ==  16 ? 2'b10 :
-                                   BURST_LENGTH ==  32 ? 2'b11 :  // (default)
-                                                         2'bxx;
-
-    // reserved
-    localparam [15:07] CR1_RESERVED = {8'hFF, 1'b1};  // (default)
-
-    // master clock type
-    localparam [06:06] CR1_CLOCK = MASTER_CLOCK_TYPE ? 1'b1   // single ended (default)
-                                                     : 1'b0;  // differential
-
-    // hybrid sleep
-    localparam [05:05] CR1_SLEEP = 1'b0;  // normal operation (default)
-
-    // partial array refresh
-    localparam [04:02] CR1_PARTIAL = 3'b000;  // full array 2 times (default)
-
-    // distributed refresh interval
-    localparam [01:00] CR1_DISTRIBUTED = 2'b01;  // 4us (default)
-
-///////////////////////////////////////////////////////////////////////////////
 // HyperRAM configuration/status interface
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -150,21 +83,8 @@ module hyperram_phy #(
 // | 6'h60:6h7f | RW |              | Configuration register read DQ table. |
 
 
-    // configuration request sequence memory (only default for configuration register 0/1 are initialized on power-up)
-    // TODO: check the burst type bit, Infineon seems to have preferences
-    logic [16-1:0] cfg_req_mem [0:16-1] = '{
-        // Configuration Register 0 Write
-        {2'd0, 2'd0}: {8'h60, 8'h00},  // CA[47:32]
-        {2'd0, 2'd1}: {8'h01, 8'h00},  // CA[31:16]
-        {2'd0, 2'd2}: {8'h00, 8'h00},  // CA[15:00]
-        {2'd0, 2'd3}: {CR0_DEEP_PD, CR0_DRIVE, CR0_RESERVED, CR0_LATENCY, CR0_FIXED, CR0_HYBRID, CR0_BURST},
-        // Configuration Register 1 Write
-        {2'd1, 2'd0}: {8'h60, 8'h00},  // CA[47:32]
-        {2'd1, 2'd1}: {8'h01, 8'h00},  // CA[31:16]
-        {2'd1, 2'd2}: {8'h00, 8'h01},  // CA[15:00]
-        {2'd1, 2'd3}: {CR1_RESERVED, CR1_CLOCK, CR1_SLEEP, CR1_PARTIAL, CR1_DISTRIBUTED},
-        default: '0
-    };
+    // configuration request sequence memory
+    cfg_req_mem_t cfg_req_mem = CFG_REQ_MEM_DEFAULT;
 
     // configuration response sequence memory
     logic [2+16-1:0] cfg_rsp_mem [0:16-1];
@@ -448,7 +368,7 @@ module hyperram_phy #(
     DLL #(
         .SCAL_EN   ("false"),  // 90DEG phase shift
         .DIV_SEL   (1'b0)      // 1'b0, normal lock mode; 1'b1, fast lock mode
-    ) dll (
+    ) hyperram_dll (
         .STEP     (ctl_dll_step    ),
         .LOCK     (ctl_dll_lock    ),
         .UPDNCNTL (ctl_dll_updncntl),
@@ -466,7 +386,7 @@ module hyperram_phy #(
         .DLL_INSEL (1'b1),
         .DLY_SIGN  (1'b0),
         .DLY_ADJ   (0)
-    ) dlldly (
+    ) hyperram_dlldly (
         .CLKOUT  (ctl_dlldly_clkout),
         .FLAG    (ctl_dlldly_flag  ),
         .DLLSTEP (ctl_dlldly_step  ),
@@ -521,35 +441,32 @@ module hyperram_phy #(
     logic [48-1:0] inf_req_ac_cmb;  // address-control [47:0] combinational
     logic [32-1:0] fsm_req_ac_reg;  // address-control [31:0] shift register
 
-    // Main FSM for HyperRAM read/write
+    // copy read from interface request
     always_ff @(posedge clk, posedge rst)
     if (rst) begin
         // FSM
         fsm_req_read   <= 1'b0;
-        fsm_pha_cycle  <= 1'b0;
-        fsm_pha_cnt    <= '0;
-        fsm_pha_ac     <= 1'b0;
-        fsm_pha_acdly  <= '0;
-        fsm_pha_read   <= 1'b0;
-        fsm_pha_write  <= 1'b0;
-        fsm_pha_rwds   <= 1'b0;
-        fsm_lat_cycle  <= 1'b0;
-        fsm_lat_cnt    <= '0;
-        fsm_lat_ext    <= 1'b0;
-        fsm_req_ac_reg <= '0;
     end else begin
-
-        // copy read from interface request
         if (inf_req_strb[chn]) begin
             fsm_req_read   <= inf_req_read[chn];
         end
+    end
 
-        // delayed end of AC phase used for sampling RWDS
-        // TODO: study whether the sampling delay should depend on ctl_tmg_latency
+    // delayed end of AC phase used for sampling RWDS
+    // TODO: study whether the sampling delay should depend on ctl_tmg_latency
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_pha_acdly  <= '0;
+    end else begin
         fsm_pha_acdly <= {fsm_pha_acdly[1:0], fsm_pha_ac & (fsm_pha_cnt == 0)};
+    end
 
-        // sample RWDS to see if additional latency is requested
-        // TODO: study whether the sampling delay should depend on ctl_tmg_latency
+    // sample RWDS to see if additional latency is requested
+    // TODO: study whether the sampling delay should depend on ctl_tmg_latency
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_lat_ext    <= 1'b0;
+    end else begin
         if (fsm_lat_ext & fsm_lat_last) begin
             fsm_lat_ext <= 1'b0;
         end else begin
@@ -557,8 +474,13 @@ module hyperram_phy #(
                 fsm_lat_ext <= fsm_lat_rwds;
             end
         end
+    end
 
-        // full transfer cycle (AC + latency + write/read)
+    // full transfer cycle (AC + latency + write/read)
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_pha_cycle  <= 1'b0;
+    end else begin
         if (inf_req_strb[chn]) begin
             fsm_pha_cycle  <= 1'b1;
         end else begin
@@ -566,8 +488,13 @@ module hyperram_phy #(
                 fsm_pha_cycle <= 1'b0;
             end
         end
+    end
 
-        // phase counter
+    // phase counter
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_pha_cnt    <= '0;
+    end else begin
         if (inf_req_strb[chn]) begin
             fsm_pha_cnt <= 1'b1;
         end else begin
@@ -575,8 +502,14 @@ module hyperram_phy #(
                 fsm_pha_cnt <= 1'b0;
             end
         end
+    end
 
-        // AC phase
+    // AC phase
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        // FSM
+        fsm_pha_ac     <= 1'b0;
+    end else begin
         if (inf_req_strb[chn]) begin
             fsm_pha_ac <= 1'b1;
         end else begin
@@ -584,8 +517,13 @@ module hyperram_phy #(
                 fsm_pha_ac <= 1'b0;
             end
         end
+    end
 
-        // latency phase
+    // latency phase
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_lat_cycle  <= 1'b0;
+    end else begin
         if ((fsm_pha_cnt == 1'b1) & fsm_pha_ac) begin
             fsm_lat_cycle <= 1'b1;
         end else begin
@@ -593,8 +531,13 @@ module hyperram_phy #(
                 fsm_lat_cycle <= 1'b0;
             end
         end
+    end
 
-        // latency counter
+    // latency counter
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_lat_cnt    <= '0;
+    end else begin
         if ((fsm_pha_cnt == 1'b1) & fsm_pha_ac | (fsm_lat_last & fsm_lat_ext)) begin
             fsm_lat_cnt <= ctl_tmg_latency;
         end else begin
@@ -602,15 +545,25 @@ module hyperram_phy #(
                 fsm_lat_cnt <= fsm_lat_next;
             end
         end
+    end
 
-        // registered part of AC
+    // registered part of AC
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_req_ac_reg <= '0;
+    end else begin
         if (inf_req_strb[chn]) begin
             fsm_req_ac_reg[31:00] <=  inf_req_ac_cmb[31:00];
         end else begin
             fsm_req_ac_reg[31:00] <= {fsm_req_ac_reg[15:00], 16'h0000};
         end
+    end
 
-        // write phase
+    // write phase
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_pha_write  <= 1'b0;
+    end else begin
         if (fsm_lat_last & ~fsm_lat_ext & ~fsm_req_read & fsm_lat_cycle) begin
             fsm_pha_write <= 1'b1;
         end else begin
@@ -618,8 +571,13 @@ module hyperram_phy #(
                 fsm_pha_write <= 1'b0;
             end
         end
+    end
 
-        // RWDS phase
+    // RWDS phase
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_pha_rwds   <= 1'b0;
+    end else begin
         if (~fsm_lat_ext & ~fsm_req_read & (fsm_lat_cnt == 3'd1)) begin
             fsm_pha_rwds <= 1'b1;
         end else begin
@@ -627,8 +585,13 @@ module hyperram_phy #(
                 fsm_pha_rwds <= 1'b0;
             end
         end
+    end
 
-        // read phase
+    // read phase
+    always_ff @(posedge clk, posedge rst)
+    if (rst) begin
+        fsm_pha_read   <= 1'b0;
+    end else begin
         if (fsm_lat_last & ~fsm_lat_ext & fsm_req_read & fsm_lat_cycle) begin
             fsm_pha_read <= 1'b1;
         end else begin
@@ -682,7 +645,6 @@ module hyperram_phy #(
 
     // DDR input/output signals
     logic         sdr_ck_e;
-    logic         sdr_ck_e_dly;
     logic         sdr_cs_n;
     logic         sdr_rwds_t;
     logic         sdr_rwds_o_p;
@@ -741,21 +703,36 @@ module hyperram_phy #(
     assign sdr_dq_t   = ~(fsm_cfg_cycle[chn] | inf_req_strb[chn] | fsm_pha_ac | fsm_pha_write);
     assign sdr_rwds_t = ~(fsm_pha_rwds);
 
-//    // delayed output enable
-//    logic         sdr_dq_t_dly;
-//    always_ff @(posedge clk)
-//    if (rst)  sdr_dq_t_dly <= 1'b0;
-//    else      sdr_dq_t_dly <= sdr_dq_t;
+//    logic         sdr_ck_e_dly = 1'b0;
+//    logic         sdr_ck_e_dly_p;
+//    logic         sdr_ck_e_dly_n;
+//
+//    // delayed SDR clock
+//    // TODO: maybe driving this on the clock negative edge would make sense
+//    always_ff @(posedge clk, posedge rst)
+//    if (rst) begin
+//        sdr_ck_e_dly <= 1'b0;
+//    end else begin
+//        sdr_ck_e_dly <= fsm_cfg_cycle[chn] | fsm_pha_cycle;
+//    end
+//
+//    assign sdr_ck_e_dly_p =  (fsm_pha_cycle | sdr_ck_e_dly);
+//    assign sdr_ck_e_dly_n = ~(fsm_pha_cycle | sdr_ck_e_dly);
 
-    // delayed SDR clock
-    // TODO: maybe driving this on the clock negative edge would make sense
-//    always_ff @(negedge clk)
-    always_ff @(posedge clk)
-    if (rst)  sdr_ck_e_dly <= 1'b0;
-    else      sdr_ck_e_dly <= sdr_ck_e;
+    logic sdr_ck_e_dly_p = 1'b0;
+    logic sdr_ck_e_dly_n = 1'b1;
+
+    always_ff @(negedge clk_ck, posedge rst)
+    if (rst) begin
+        sdr_ck_e_dly_p <= 1'b0;
+        sdr_ck_e_dly_n <= 1'b1;
+    end else begin
+        sdr_ck_e_dly_p <=  sdr_ck_e;
+        sdr_ck_e_dly_n <= ~sdr_ck_e;
+    end
 
 ///////////////////////////////////////////////////////////////////////////////
-// system bus
+// write data
 ///////////////////////////////////////////////////////////////////////////////
 
     assign inf_wdt_ena[chn] = fsm_pha_rwds;
@@ -771,36 +748,38 @@ module hyperram_phy #(
     // TODO: fsm_pha_read ends too early
     assign inf_rdt_strb[chn] = fsm_pha_read & (sdr_rwds_i_p ^ sdr_rwds_i_n);
 
-     logic [SIZE_WIDTH-0:0] fsm_rdt_cnt = '0;
+//    logic [SIZE_WIDTH-0:0] fsm_rdt_cnt;
 
 //`ifdef NOOPT
 
-//    always_ff @(posedge clk, posedge rst)
-//    if (rst) begin
+////    always_ff @(posedge clk, posedge rst)
+////    if (rst) begin
+////        fsm_rdt_cnt <= '0;
+//    always_ff @(posedge clk)
+//    if (inf_rdt_last[chn]) begin
 //        fsm_rdt_cnt <= '0;
-    always_ff @(posedge clk)
-    if (inf_rdt_last[chn]) begin
-        fsm_rdt_cnt <= '0;
-    end else begin
-        if (inf_req_strb[chn] & inf_req_read[chn] | inf_rdt_strb[chn]) begin
-            fsm_rdt_cnt <= fsm_rdt_cnt + {1'b0, inf_req_size[chn]} - 'd1;
-        end
-    end
+//    end else begin
+//        // inf_req_strb[chn] is not listed, since inf_req_read[chn] is also a pulse
+//        if (inf_req_read[chn] | inf_rdt_strb[chn]) begin
+//            fsm_rdt_cnt <= fsm_rdt_cnt + {1'b0, inf_req_size[chn]} - 'd1;
+//        end
+//    end
+//
+//    assign inf_rdt_cnt [chn] = fsm_rdt_cnt[SIZE_WIDTH-1:0];
+//    assign inf_rdt_last[chn] = fsm_rdt_cnt[SIZE_WIDTH];
 
-    assign inf_rdt_cnt [chn] = fsm_rdt_cnt[SIZE_WIDTH-1:0];
-    assign inf_rdt_last[chn] = fsm_rdt_cnt[SIZE_WIDTH];
-
-//    hyperram_cnt_tmr #(
-//        .WIDTH (SIZE_WIDTH)
-//    ) rdt_cnt (
-//        .clk  (clk),
+    hyperram_cnt_tmr #(
+        .WIDTH (SIZE_WIDTH)
+    ) rdt_cnt (
+        .clk  (clk),
 //        .rst  (rst),
-//        .load (inf_req_strb[chn]),
-//        .val  (inf_req_size[chn]),
-//        .ena  (inf_rdt_strb[chn]),
-//        .last (inf_rdt_last[chn]),
-//        .cnt  (fsm_rdt_cnt [chn])
-//    );
+        .rst  (inf_rdt_last[chn]),
+        .load (inf_req_read[chn]),
+        .val  (inf_req_size[chn]),
+        .ena  (inf_rdt_strb[chn]),
+        .last (inf_rdt_last[chn]),
+        .cnt  (inf_rdt_cnt [chn])
+    );
 
 ///////////////////////////////////////////////////////////////////////////////
 // HyperRAM RESET# output
@@ -825,17 +804,19 @@ module hyperram_phy #(
 ///////////////////////////////////////////////////////////////////////////////
 
     wire ddr_ck_o;    // IO output
+    wire ddr_ck_t;    // IO tristate
     wire ddr_ck_n_o;  // IO output
+    wire ddr_ck_n_t;  // IO tristate
 
     // Note: ck uses phase-shifted clock clk_ck
     ODDR #(
         .INIT (1'b0)
     ) oddr_ck (
         .Q0  (ddr_ck_o),
-        .Q1  (),
-        .D0  (sdr_ck_e_dly),
+        .Q1  (ddr_ck_t),
+        .D0  (sdr_ck_e_dly_p),
         .D1  (1'b0),
-        .TX  (1'b1),
+        .TX  (1'b0),
         .CLK (clk_ck)
     );
 
@@ -843,21 +824,23 @@ module hyperram_phy #(
         .INIT (1'b1)
     ) oddr_ck_n (
         .Q0  (ddr_ck_n_o),
-        .Q1  (),
-        .D0  (~sdr_ck_e_dly),
+        .Q1  (ddr_ck_n_t),
+        .D0  (sdr_ck_e_dly_n),
         .D1  (1'b1),
-        .TX  (1'b1),
+        .TX  (1'b0),
         .CLK (clk_ck)
     );
 
-    OBUF obuf_ck (
+    TBUF obuf_ck (
         .O   (O_psram_ck[chn]),
-        .I   (ddr_ck_o)
+        .I   (ddr_ck_o),
+        .OEN (ddr_ck_t)
     );
 
-    OBUF obuf_ck_p (
+    TBUF obuf_ck_p (
         .O   (O_psram_ck_n[chn]),
-        .I   (ddr_ck_n_o)
+        .I   (ddr_ck_n_o),
+        .OEN (ddr_ck_n_t)
     );
 
 ///////////////////////////////////////////////////////////////////////////////
