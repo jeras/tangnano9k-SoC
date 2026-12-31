@@ -88,29 +88,13 @@ package hyperram_phy_pkg;
 // register space write/read sequence array
 ///////////////////////////////////////////////////////////////////////////////
 
-    typedef logic [16-1:0] cfg_reg_t [0:4-1];
-
-    function cfg_reg_t cfg_reg_init (
-        input logic [48-1:0] ca,  // command/address
-        input logic [16-1:0] val  // register value (ignored for read sequences)
-    );
-        cfg_reg_init = '{
-            0: ca[47:32],
-            1: ca[31:16],
-            2: ca[15:00],
-            3: val
-        };
-    endfunction: cfg_reg_init
-
-    // configuration request sequence memory type
-    typedef logic [16-1:0] cfg_req_mem_t [0:16-1];
-
-    // configuration request sequence memory default initialization value
-    localparam cfg_req_mem_t CFG_REQ_MEM_DEFAULT = {
-        cfg_reg_init(48'h60_00_01_00_00_00, W955D8MBYA_CR0_DEFAULT),  // CR0 Write (default)
-        cfg_reg_init(48'h60_00_01_00_00_01, W955D8MBYA_CR1_DEFAULT),  // CR1 Write (default)
-        cfg_reg_init(48'h60_00_01_00_00_00, W955D8MBYA_CR0_DEFAULT & 16'b0_111_1111_1111_1_1_11),  // CR0 Write (default, deep power down)
-        cfg_reg_init(48'h60_00_01_00_00_01, W955D8MBYA_CR1_DEFAULT | 16'b000000000_0_1_00_000)     // CR1 Write (default, hybrid sleep)
+    // configuration request sequence memory (containing 4 sequences) default initialization value
+    localparam logic [16-1:0] CFG_REQ_MEM_DEFAULT [0:16-1] = '{
+    //  CA[47:32], CA[31:16], CA[15:00], CR[0/1]
+        16'h60_00, 16'h01_00, 16'h00_00, W955D8MBYA_CR0_DEFAULT,  // CR0 Write (default)
+        16'h60_00, 16'h01_00, 16'h00_01, W955D8MBYA_CR1_DEFAULT,  // CR1 Write (default)
+        16'h60_00, 16'h01_00, 16'h00_00, W955D8MBYA_CR0_DEFAULT & 16'b0_111_1111_1111_1_1_11,  // CR0 Write (default, deep power down)
+        16'h60_00, 16'h01_00, 16'h00_01, W955D8MBYA_CR1_DEFAULT | 16'b000000000_0_1_00_000     // CR1 Write (default, hybrid sleep)
     };
 
 endpackage: hyperram_phy_pkg

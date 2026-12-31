@@ -1,21 +1,20 @@
+///////////////////////////////////////////////////////////////////////////////
+// HyperRAM PHY
 //
-// PSRAM/HyperRAM controller for Tang Nano 9K / Gowin GW1NR-LV9QN88PC6/15.
-// Feng Zhou, 2022.8
+// Copyright 2026 Iztok Jeras <iztok.jeras@gmail.com>
+// Originally based on https://github.com/zf3/psram-tang-nano-9k
 //
-// This is a word or byte based, non-bursting controller for accessing the on-chip HyperRAM.
-// - 1:1 clock design. Memory and main logic work under the same clock.
-// - Low latency. Under default settings, write latency is 7 cycles (1x) or 10 cycles (2x).
-//   Read latency is 12 cycles (1x) or 15 cycles(2x). In my test, 2x latency happens about
-//   0.05% of time.
+// Licensed under CERN-OHL-P v2 or later
+///////////////////////////////////////////////////////////////////////////////
 
-module hyperram_phy
-    import hyperram_phy_pkg::*;
-#(
+import hyperram_phy_pkg::*;
+
+module hyperram_phy #(
     // controller configuration
     parameter  int unsigned CHANNELS             = 2,           // number of HyperRAM channels (1 or 2)
     parameter  int unsigned FREQUENCY            = 81_000_000,  // system clock frequency (integer Hz units)
-    // HyperRAM configuration (parameter defaults are also HyperRAM device defaults)
-    parameter  cfg_req_mem_t CFG_REQ_MEM_INIT = CFG_REQ_MEM_DEFAULT,
+    // HyperRAM configuration sequence memory initialization
+    parameter  logic [16-1:0] CFG_REQ_MEM_INIT [0:16-1] = CFG_REQ_MEM_DEFAULT,
     // PYH interface parameters
     parameter  int unsigned SIZE_WIDTH           = $clog2(128),  // depends on burst length
     parameter  int unsigned ADDR_WIDTH           = 32,
@@ -38,7 +37,6 @@ module hyperram_phy
     input  logic                                rst,            // SDR reset
     // interface: request
     input  logic [CHANNELS-1:0]                 inf_req_strb ,  // strobe (start transfer cycle)
-    input  logic [CHANNELS-1:0]                 inf_req_brst ,  // burst type 0: wrapped, 1: linear
     input  logic [CHANNELS-1:0]                 inf_req_read ,  // 0: write, 1: read
     input  logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_req_size ,  // read stream size (inf_req_size+1) in 16 bit words
     input  logic [CHANNELS-1:0][ADDR_WIDTH-1:0] inf_req_addr ,  // word (16-bit) address
@@ -50,7 +48,6 @@ module hyperram_phy
     input  logic [CHANNELS-1:0][BYTE_WIDTH-1:0] inf_wdt_byte ,  // byte enable
     input  logic [CHANNELS-1:0][DATA_WIDTH-1:0] inf_wdt_data ,  // write data
     // interface: memory read data
-    input  logic [CHANNELS-1:0]                 inf_rdt_pause,  // pause data strobes after ODDR delay (active clock stop)
     output logic [CHANNELS-1:0]                 inf_rdt_strb ,  // strobe read data word
     output logic [CHANNELS-1:0]                 inf_rdt_last ,  // marks last data word in the read stream
     output logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_rdt_cnt  ,  // counter decrementing from request size to zero
@@ -84,7 +81,17 @@ module hyperram_phy
 
 
     // configuration request sequence memory
-    cfg_req_mem_t cfg_req_mem = CFG_REQ_MEM_DEFAULT;
+`ifdef IVERILOG
+    logic [16-1:0] cfg_req_mem [0:16-1] = '{
+    //  CA[47:32], CA[31:16], CA[15:00], CR[0/1]
+        16'h60_00, 16'h01_00, 16'h00_00, W955D8MBYA_CR0_DEFAULT,  // CR0 Write (default)
+        16'h60_00, 16'h01_00, 16'h00_01, W955D8MBYA_CR1_DEFAULT,  // CR1 Write (default)
+        16'h60_00, 16'h01_00, 16'h00_00, W955D8MBYA_CR0_DEFAULT & 16'b0_111_1111_1111_1_1_11,  // CR0 Write (default, deep power down)
+        16'h60_00, 16'h01_00, 16'h00_01, W955D8MBYA_CR1_DEFAULT | 16'b000000000_0_1_00_000     // CR1 Write (default, hybrid sleep)
+    };
+`else
+    logic [16-1:0] cfg_req_mem [0:16-1] = CFG_REQ_MEM_INIT;
+`endif
 
     // configuration response sequence memory
     logic [2+16-1:0] cfg_rsp_mem [0:16-1];
@@ -604,9 +611,9 @@ module hyperram_phy
     assign fsm_lat_next = {1'b0, fsm_lat_cnt} - 'd1;
     assign fsm_lat_last = fsm_lat_next[3];
 
-    // AC field range:       [47]             , [46], [45]             , [44:16]                , [15:3]  , [2:0]
-    // AC field name:        R/W#             , AS  , burst type       , address                , reserved, address
-    assign inf_req_ac_cmb = {inf_req_read[chn], 1'b0, inf_req_brst[chn], inf_req_addr[chn][31:3], 13'b0   , inf_req_addr[chn][2:0]};
+    // AC field range:       [47]             , [46], [45]       , [44:16]                , [15:3]  , [2:0]
+    // AC field name:        R/W#             , AS  , burst type , address                , reserved, address
+    assign inf_req_ac_cmb = {inf_req_read[chn], 1'b0, 1'b0       , inf_req_addr[chn][31:3], 13'b0   , inf_req_addr[chn][2:0]};
 
 ///////////////////////////////////////////////////////////////////////////////
 // CS (chip select) timing
@@ -636,9 +643,7 @@ module hyperram_phy
 ///////////////////////////////////////////////////////////////////////////////
 
     // DQ path multiplexer
-    logic [16-1:0] sdr_mux_dq_0;
-    logic [16-1:0] sdr_mux_dq_1;
-    logic [16-1:0] sdr_mux_dq_2;
+    logic [16-1:0] sdr_mux_dq;
 
     logic [3:0] sdr_cs_dly;
     logic       sdr_cs_dly_n;
@@ -661,24 +666,12 @@ module hyperram_phy
     assign sdr_rwds_o_p = ~inf_wdt_byte[chn][0] & fsm_pha_write;
     assign sdr_rwds_o_n = ~inf_wdt_byte[chn][1] & fsm_pha_write;
 
-//    // DQ multiplexer
-//    //                                         configuration         : AC (combinational)
-//    assign sdr_mux_dq_0 = fsm_cfg_cycle[chn] ? fsm_cfg_dq            : inf_req_ac_cmb[47:32];
-//    assign sdr_mux_dq_1 = fsm_pha_ac         ? fsm_req_ac_reg[31:16] : {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
-//    //                                         AC (shift register)   : write data
-//
-//    assign sdr_mux_dq_2 = fsm_pha_cycle ? sdr_mux_dq_1 : sdr_mux_dq_0;
-
-//    // second approach
-//    assign sdr_mux_dq_2 = fsm_cfg_cycle[chn] ? sdr_mux_dq_1 : inf_req_ac_cmb[47:32];
-//    assign sdr_mux_dq_1 = fsm_pha_ac ? fsm_cfg_dq | fsm_req_ac_reg[31:16] : {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
-
     // third approach, just OR them together
-    assign sdr_mux_dq_2 = fsm_cfg_dq | inf_req_ac_cmb[47:32] | fsm_req_ac_reg[31:16] | {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
+    assign sdr_mux_dq = fsm_cfg_dq | inf_req_ac_cmb[47:32] | fsm_req_ac_reg[31:16] | {inf_wdt_data[chn][07:00], inf_wdt_data[chn][15:08]};
 
     // mapping 16-bit data path to ODDR inputs
-    assign sdr_dq_o_p = sdr_mux_dq_2[15:08];
-    assign sdr_dq_o_n = sdr_mux_dq_2[07:00];
+    assign sdr_dq_o_p = sdr_mux_dq[15:08];
+    assign sdr_dq_o_n = sdr_mux_dq[07:00];
 
     // TODO: make sure there is no initial toggling
     // SDR: CS# (delayed by 2 clock periods)

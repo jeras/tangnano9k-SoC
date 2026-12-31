@@ -101,7 +101,6 @@ module hyperram_phy_tb #(
 
     // PHY interface: request
     logic [CHANNELS-1:0]                 inf_req_strb ;
-    logic [CHANNELS-1:0]                 inf_req_brst ;
     logic [CHANNELS-1:0]                 inf_req_read ;
     logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_req_size ;
     logic [CHANNELS-1:0][ADDR_WIDTH-1:0] inf_req_addr ;
@@ -113,7 +112,6 @@ module hyperram_phy_tb #(
     logic [CHANNELS-1:0][BYTE_WIDTH-1:0] inf_wdt_byte ;
     logic [CHANNELS-1:0][DATA_WIDTH-1:0] inf_wdt_data ;
     // memory PHY interface: read data
-    logic [CHANNELS-1:0]                 inf_rdt_pause;
     logic [CHANNELS-1:0]                 inf_rdt_strb ;
     logic [CHANNELS-1:0]                 inf_rdt_last ;
     logic [CHANNELS-1:0][SIZE_WIDTH-1:0] inf_rdt_cnt  ;
@@ -126,9 +124,7 @@ module hyperram_phy_tb #(
     initial begin
         inf_req_strb  = '0;
         inf_wdt_strb  = '0;
-        inf_rdt_pause = '0;
         // request
-        inf_req_brst = '{default: {         1{INF_REQ_IDLE}}};
         inf_req_read = '{default: {         1{INF_REQ_IDLE}}};
         inf_req_size = '{default: {SIZE_WIDTH{INF_REQ_IDLE}}};
         inf_req_addr = '{default: {ADDR_WIDTH{INF_REQ_IDLE}}};
@@ -143,7 +139,6 @@ module hyperram_phy_tb #(
         // channel
         input  int unsigned           chn,
         // interface
-        input  logic                  brst,
         input  logic                  read,
         input  logic [SIZE_WIDTH-1:0] size,
         input  logic [ADDR_WIDTH-1:0] addr,
@@ -153,14 +148,11 @@ module hyperram_phy_tb #(
     );
         // start strobe
         inf_req_strb [chn] <= 1'b1;
-        inf_req_brst [chn] <= brst;
         inf_req_read [chn] <= read;
         inf_req_size [chn] <= size;
         inf_req_addr [chn] <= addr;
-        inf_rdt_pause[chn] <= 1'b0;
         @(posedge sys_clk);
         inf_req_strb [chn] <= 1'b0;
-        inf_req_brst [chn] <= {         1{INF_REQ_IDLE}};
         inf_req_read [chn] <= {         1{INF_REQ_IDLE}};
         inf_req_size [chn] <= {SIZE_WIDTH{INF_REQ_IDLE}};
         inf_req_addr [chn] <= {ADDR_WIDTH{INF_REQ_IDLE}};
@@ -266,10 +258,10 @@ module hyperram_phy_tb #(
         datar = new[size];
         bytew = '{2'b11, 2'b11, 2'b11, 2'b11, 2'b11, 2'b11, 2'b11, 2'b11};
         dataw = '{16'h0100, 16'h0302, 16'h0504, 16'h0706, 16'h0908, 16'h0b0a, 16'h0d0c, 16'h0f0e};
-        //      chn, brst, read, size-1,     address, bytew, dataw, datar
-        phy_cycle(0, 1'b0, 1'b0, size-1, 22'h00_3210, bytew, dataw, datar);
+        //      chn, read, size-1,     address, bytew, dataw, datar
+        phy_cycle(0, 1'b0, size-1, 22'h00_3210, bytew, dataw, datar);
 //        repeat(16) @(posedge sys_clk);
-        phy_cycle(0, 1'b0, 1'b1, size-1, 22'h00_3210, bytew, dataw, datar);
+        phy_cycle(0, 1'b1, size-1, 22'h00_3210, bytew, dataw, datar);
         $display("INFO: rdata: %p", datar);
         repeat(16) @(posedge sys_clk);
         $finish();
@@ -319,7 +311,6 @@ module hyperram_phy_tb #(
         .rst             (sys_rst),
         // PHY interface: request
         .inf_req_strb    (inf_req_strb ),
-        .inf_req_brst    (inf_req_brst ),
         .inf_req_read    (inf_req_read ),
         .inf_req_size    (inf_req_size ),
         .inf_req_addr    (inf_req_addr ),
@@ -332,7 +323,6 @@ module hyperram_phy_tb #(
         .inf_wdt_data    (inf_wdt_data ),
         // memory PHY interface: read data
         .inf_rdt_strb    (inf_rdt_strb ),
-        .inf_rdt_pause   (inf_rdt_pause),
         .inf_rdt_last    (inf_rdt_last ),
         .inf_rdt_cnt     (inf_rdt_cnt  ),
         .inf_rdt_data    (inf_rdt_data ),

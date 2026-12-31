@@ -49,7 +49,11 @@ Therefore the write data can go through several pipeline stages, alleviating tim
   [hyperram_model.v](https://github.com/phoenix367/tang_nano_9K_linux/blob/main/verif/psram/hyperram_model.v) and
   [w955d8mbya_die.sv](https://github.com/phoenix367/tang_nano_9K_linux/blob/main/verif/psram16/model/w955d8mbya_die.sv)
 
+This discussion details the HyperRAM memory device die used in the GW1NR-9C FPGA device package:
 https://www.reddit.com/r/FPGA/comments/xmtvc0/gowin_psram_unusable_on_tang_nano_9k_stuck_in/
+
+The device GW1NR-9C does not contain IEM, so a different approach must be used for calibration.
+https://www.reddit.com/r/GowinFPGA/comments/wtjfq8/gw1nr9_vs_gw1nr9c_and_max_pll_clkout_mhz_rate_in/
 
 ### Cache
 
