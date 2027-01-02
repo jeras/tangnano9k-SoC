@@ -8,7 +8,7 @@
 
 module lib_alu_dffre #(
     parameter int unsigned    WIDTH = 8,
-    parameter int unsigned    MODE [WIDTH-1:0] = '{default: 2},
+    parameter int             MODE [WIDTH-1:0] = '{default: 2},
     parameter bit [WIDTH-1:0] INIT = '0
 )(
     // ALU (mode 2 ADD/SUB) I/O ports
@@ -26,14 +26,15 @@ module lib_alu_dffre #(
     output logic [WIDTH-1:0] Q
 );
 
-    logic carry[WIDTH:0];
+    logic [WIDTH:0] carry;
 
     assign carry[0] = CIN;
     assign COUT = carry[WIDTH];
 
     ALU #(
+//        .ALU_MODE (MODE)
         .ALU_MODE (2)
-    ) cnt_alu [WIDTH-1:0] (
+    ) alu [WIDTH-1:0] (
         .I0   (I0),
         .I1   (I1),
         .I3   (I3),
@@ -44,7 +45,7 @@ module lib_alu_dffre #(
 
     DFFRE #(
         .INIT  (INIT)
-    ) cnt_ff [WIDTH-1:0] (
+    ) dffre [WIDTH-1:0] (
         .D     (D),
         .CLK   (CLK),
         .CE    (CE),
