@@ -1,12 +1,12 @@
 ///////////////////////////////////////////////////////////////////////////////
-// HyperRAM counter/timer testbench
+// ALU/DFFRE array instance testbench
 //
 // Copyright 2026 Iztok Jeras <iztok.jeras@gmail.com>
 //
 // Licensed under CERN-OHL-P v2 or later
 ///////////////////////////////////////////////////////////////////////////////
 
-module hyperram_alu_dffre_tb #(
+module lib_alu_dffre_tb #(
     parameter int unsigned WIDTH = 8
 );
 
@@ -66,4 +66,4 @@ module hyperram_alu_dffre_tb #(
         
     end
 
-endmodule: hyperram_alu_dffre_tb
+endmodule: lib_alu_dffre_tb
